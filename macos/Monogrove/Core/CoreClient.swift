@@ -35,20 +35,16 @@ struct DesktopEvent: Equatable, Sendable {
     let payload: JSONValue
 }
 
-/// A serialized owner for the helper process and protocol state.
-///
-/// An actor is closer to a service with a private single-file work queue than
-/// to an ordinary async function. Swift prevents other tasks from reading or
-/// mutating these properties without crossing the actor boundary.
+/// Owns the helper process and the protocol state. It is an actor so that no
+/// other task can read or change either one midway through a request.
 actor CoreClient {
     typealias EventHandler = @Sendable (DesktopEvent) async -> Void
 
     static let maximumIncomingFrameBytes = 64 * 1_024 * 1_024
 
     private struct PendingRequest {
-        // This closure is the equivalent of a stored Promise resolver. The
-        // checked continuation behind it must be completed exactly once.
         let epoch: UInt64
+        // Must be called exactly once, because it resumes a checked continuation.
         let resolve: @Sendable (Swift.Result<Data, Error>) -> Void
     }
 
@@ -404,9 +400,9 @@ actor CoreClient {
         if let process, !process.isRunning {
             status = process.terminationStatus
         } else {
-            // EOF can race Foundation's process-state notification. The
-            // important invariant is to fail pending requests without asking
-            // terminationStatus while Process still considers the child live.
+            // The pipe can close before Foundation marks the process as exited.
+            // Reading terminationStatus then would crash, so fail the pending
+            // requests without it.
             status = -1
         }
         await shutDown(with: CoreClientError.helperExited(status))

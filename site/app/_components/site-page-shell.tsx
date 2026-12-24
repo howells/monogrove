@@ -1,25 +1,14 @@
 import { SiteFooter } from "./site-footer";
 
 /**
- * SitePageShell — the `.d1` page wrapper every route shares.
+ * The `.d1` wrapper every page shares: the themed root, the page's one `main`
+ * landmark and the footer. The tokens, type classes and motion rules are in
+ * globals.css, and light or dark follows the reader's system setting.
  *
- * The Daylight Console tokens, type classes and motion rules live in
- * globals.css; this component owns the markup half: the themed root, the
- * single `main` landmark and the site footer, so /changelog, /privacy and the
- * 404 are native to the homepage's visual system rather than approximations
- * of it.
- *
- * Light and dark follow the reader's system setting (see globals.css).
- *
- * Every route that uses this shell is a page, so the shell is the right place
- * to emit the single `main` landmark rather than repeating one per route.
- *
- * `main` is `flex flex-1 flex-col` rather than a plain block for two reasons:
- * it takes over the growth the page sections used to get as direct children of
- * the root, and it re-establishes the column flex context those sections' own
- * `flex-1` depends on (the 404 pins its headline with `margin-top: auto`
- * inside a full-height section). The footer stays a sibling — a `footer`
- * nested inside `main` stops mapping to the contentinfo landmark.
+ * `main` is a growing flex column because the sections inside it use `flex-1`;
+ * the 404 pins its headline to the bottom of a full-height section that way.
+ * The footer stays outside `main`, where a `footer` still counts as the
+ * contentinfo landmark.
  */
 export const SitePageShell = ({
   children,

@@ -1,9 +1,5 @@
-// Package updater runs package manager commands to update dependencies
-// within projects. It detects which package manager a project uses
-// and runs the appropriate update command.
-//
-// This is the "write" side of Monogrove — everything else is read-only.
-// Updates are always confirmed before execution.
+// Package updater builds and runs the package manager commands that update
+// dependencies.
 package updater
 
 import (
@@ -78,7 +74,7 @@ func ValidatePackageName(packageName string) error {
 }
 
 // BuildUpdateCommand creates the argv for updating a single package in a
-// project. It doesn't run it — just builds structured command arguments.
+// project, without running it.
 func BuildUpdateCommand(pm scanner.PackageManager, packageName string) (Command, error) {
 	return BuildUpdateCommandForDependency(pm, scanner.Production, packageName, "latest")
 }
@@ -174,21 +170,14 @@ func BuildUpdateAllCommand(pm scanner.PackageManager) Command {
 	}
 }
 
-// RunUpdate executes an update command in a project directory.
-//
-// ctx is for cancellation (if the user presses Ctrl+C during the update).
-// projectPath is the absolute path to the project directory.
-// command is the structured command to run (from BuildUpdateCommand).
-//
-// The process is placed in its own group so context cancellation can terminate
-// package-manager descendants as well as the direct child.
+// RunUpdate runs command in projectPath. The process gets its own group, so
+// cancelling ctx also stops anything the package manager started.
 func RunUpdate(ctx context.Context, projectPath string, command Command) *UpdateResult {
 	return runUpdateValidated(ctx, projectPath, command, nil)
 }
 
-// runUpdateValidated executes an update after calling validate immediately
-// before process creation. Desktop callers use this to close the gap between
-// dry-run review and mutation; CLI/TUI callers retain RunUpdate's public API.
+// runUpdateValidated calls validate immediately before starting the process, so
+// the caller can check that nothing has changed since the dry run.
 func runUpdateValidated(ctx context.Context, projectPath string, command Command, validate func() error) *UpdateResult {
 	result := &UpdateResult{
 		Command: command.String(),
@@ -203,9 +192,8 @@ func runUpdateValidated(ctx context.Context, projectPath string, command Command
 		return result
 	}
 
-	// Preflight: confirm the package manager is on $PATH before spawning.
-	// Without this, GUI launches with a stripped PATH surface a useless
-	// "executable file not found" 93 times in a row.
+	// Check that the package manager is on $PATH first. GUI launches can have a
+	// short PATH, and exec's own error doesn't say what to install.
 	if _, err := exec.LookPath(command.Name); err != nil {
 		result.Error = MissingPackageManagerError(command.Name)
 		result.MissingPackageManager = command.Name
@@ -267,8 +255,8 @@ func runUpdateValidated(ctx context.Context, projectPath string, command Command
 	return result
 }
 
-// RunUpdateValidated is the desktop mutation seam. Validation is performed
-// immediately before the package-manager process is started.
+// RunUpdateValidated is RunUpdate with a check immediately before the package
+// manager starts.
 func RunUpdateValidated(ctx context.Context, projectPath string, command Command, validate func() error) *UpdateResult {
 	return runUpdateValidated(ctx, projectPath, command, validate)
 }

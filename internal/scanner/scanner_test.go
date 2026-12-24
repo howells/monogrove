@@ -42,9 +42,8 @@ func TestDetectPackageManager(t *testing.T) {
 }
 
 // TestDetectPackageManagerHonorsCorepackField confirms that the Corepack
-// "packageManager" field in package.json is treated as authoritative — even
-// when no lockfile is present (a common state for fresh Bun projects whose
-// only manager hint is `"packageManager": "bun@1.3.4"`).
+// "packageManager" field in package.json decides the package manager when there
+// is no lockfile, as in a new Bun project.
 func TestDetectPackageManagerHonorsCorepackField(t *testing.T) {
 	t.Parallel()
 
@@ -76,8 +75,8 @@ func TestDetectPackageManagerHonorsCorepackField(t *testing.T) {
 }
 
 // TestDetectPackageManagerFieldOverridesLockfile confirms the Corepack field
-// wins over a stray lockfile — useful when a project is mid-migration and a
-// stale package-lock.json hasn't been deleted yet.
+// wins over a stray lockfile, such as a package-lock.json left behind by a
+// migration.
 func TestDetectPackageManagerFieldOverridesLockfile(t *testing.T) {
 	t.Parallel()
 
@@ -948,10 +947,10 @@ func TestScanLeavesStandaloneProjectsAlone(t *testing.T) {
 	}
 }
 
-// TestScanFindsReposInGroupingFolders confirms the scanner descends one level
-// deeper into "grouping" directories — folders that collect sibling repos but
-// have no package.json of their own (e.g. ~/Sites/client-work/<repo>) — while
-// still ignoring a normal project's own nested subfolders.
+// TestScanFindsReposInGroupingFolders confirms the scanner goes one level deeper
+// into folders that collect repos and have no package.json of their own (e.g.
+// ~/Sites/client-work/<repo>), while still ignoring a normal project's nested
+// subfolders.
 func TestScanFindsReposInGroupingFolders(t *testing.T) {
 	t.Parallel()
 
@@ -963,9 +962,8 @@ func TestScanFindsReposInGroupingFolders(t *testing.T) {
 		"dependencies": {"react": "^19.0.0"}
 	}`)
 
-	// A normal project whose own nested subfolder also has a package.json —
-	// that inner manifest must NOT be surfaced as a separate top-level project,
-	// because its parent is a project (not a grouping folder).
+	// A normal project whose nested subfolder also has a package.json. That inner
+	// manifest must not become a separate project, because its parent is one.
 	mustWriteJSON(t, filepath.Join(root, "normal/package.json"), `{
 		"name": "normal",
 		"dependencies": {"next": "^15.0.0"}

@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// TestVersionRangeContains exercises the (introduced, fixed) interval logic
-// that decides whether a project's installed version is vulnerable. These
-// edge cases are easy to get subtly wrong, so the tests pin them down.
+// TestVersionRangeContains covers the edges of the (introduced, fixed) interval
+// that decides whether an installed version is vulnerable.
 func TestVersionRangeContains(t *testing.T) {
 	t.Parallel()
 

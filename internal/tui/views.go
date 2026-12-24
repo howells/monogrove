@@ -63,9 +63,8 @@ func (m Model) widthOrDefault() int {
 	return m.width
 }
 
-// renderTitleRow paints the top line: "monogrove" mark on the left, status
-// pill right-aligned. The two are separated by `lipgloss.PlaceHorizontal` so
-// the pill always lands at the right edge regardless of terminal width.
+// renderTitleRow paints the top line, with the app name on the left and the
+// status at the right edge whatever the terminal width.
 func (m Model) renderTitleRow() string {
 	left := titleStyle.Render("Monogrove")
 	right := m.renderStatusPill()
@@ -116,8 +115,7 @@ func (m Model) renderHelpBar() string {
 	return "  " + strings.Join(parts, dimStyle.Render("  "))
 }
 
-// renderUpdateBanner shows update results inline at the top of the workspace.
-// Quiet rule, not a colored box.
+// renderUpdateBanner shows update results at the top of the workspace.
 func (m Model) renderUpdateBanner() string {
 	if len(m.updateResults) > 0 {
 		successes := 0

@@ -10,10 +10,9 @@ import (
 	"time"
 )
 
-// AdvisoryEntry is one cached advisory record. The Advisories field is opaque
-// JSON bytes — the advisory package serializes its own typed data into it
-// before calling Set, and deserializes after Get. This keeps the cache layer
-// free of any vulnerability domain types and avoids cyclic imports.
+// AdvisoryEntry is one cached advisory record. Advisories is JSON that the
+// advisory package encodes before Set and decodes after Get, so this package
+// doesn't have to import its types.
 type AdvisoryEntry struct {
 	Name       string          `json:"name"`
 	Advisories json.RawMessage `json:"advisories"`
@@ -131,7 +130,7 @@ func (s *AdvisoryStore) saveLocked() error {
 	return nil
 }
 
-// GetAny retains last successful evidence when a refresh fails.
+// GetAny returns an entry even when it has expired, for use after a failed refresh.
 func (s *AdvisoryStore) GetAny(name string) (AdvisoryEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

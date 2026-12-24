@@ -26,8 +26,8 @@ const BUTTON_LABELS: Record<CopyStatus, string> = {
 };
 
 /**
- * CopyInstall — the Homebrew commands and a button that copies them as one
- * line. A polite status region announces the copy, or how to do it by hand.
+ * The Homebrew commands and a button that copies them as one line. A polite
+ * status region announces the copy, or how to do it by hand.
  */
 export const CopyInstall = () => {
   const [status, setStatus] = useState<CopyStatus>("idle");

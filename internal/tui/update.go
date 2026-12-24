@@ -16,15 +16,13 @@ import (
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 
-	// Window resize events — update our width/height
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
 		return m, nil
 
-	// Pulse the status pill dot while a non-Ready phase is active.
-	// We only re-schedule the tick when still non-Ready; this makes the
-	// pulse stop on its own once data is loaded.
+	// Pulse the status dot while a non-Ready phase is active. The next tick is
+	// only scheduled while still non-Ready, so the pulse stops once data loads.
 	case pulseTickMsg:
 		m.pulseOn = !m.pulseOn
 		if m.phase == Ready {
@@ -32,7 +30,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, pulseTick()
 
-	// Scan completed — move to fetching phase
+	// Scan completed: fetch registry data
 	case scanDoneMsg:
 		if msg.err != nil {
 			m.statusMsg = fmt.Sprintf("Scan error: %v", msg.err)
@@ -42,7 +40,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.phase = Fetching
 		return m, m.startFetch()
 
-	// Registry fetch completed — analyze and switch to ready
+	// Registry fetch completed: analyze and switch to ready
 	case fetchDoneMsg:
 		if msg.err != nil {
 			m.statusMsg = fmt.Sprintf("Fetch error: %v", msg.err)
@@ -154,7 +152,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Help overlay — any key dismisses it
+	// Any key dismisses the help overlay
 	if m.phase == ShowingHelp {
 		m.phase = Ready
 		return m, nil
@@ -175,10 +173,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Normal navigation
 	switch key {
-	// Cycle scope chips. Tab steps forward (outdated → all → internal →
-	// outdated …); shift+tab steps back. Numeric shortcuts (1/2/3) jump
-	// directly to a scope. Both styles exist because tab is conventional and
-	// 1/2/3 is faster when you know where you're going.
+	// Tab and shift+tab step through the scope chips. 1, 2 and 3 jump to one.
 	case "tab":
 		return m.cycleScope(1)
 	case "shift+tab":
@@ -230,18 +225,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterText = ""
 		return m, nil
 
-	// Primary action on a package row: open the project picker.
-	// `enter` and `u` are aliases — `enter` matches list-UI convention
-	// ("do the thing on this row"), `u` matches the help-bar mnemonic.
+	// `enter` and `u` both open the project picker for the focused package.
 	case "enter", "u":
 		return m.initiateUpdate(false)
 
 	case "U":
 		return m.initiateUpdate(true)
 
-	// Open the focused package's first outdated project in the editor.
-	// The cursor is on a package, not a project, so we open the project
-	// that owns the oldest outdated version.
+	// Open the focused package's most outdated project in the editor.
 	case "o":
 		return m.openInEditor()
 
@@ -250,11 +241,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statusMsg = "Rescanning projects..."
 		return m, tea.Batch(m.doScan(), pulseTick())
 
-	// `r` opens the root-directory picker. The TUI quits cleanly; the
-	// parent runs the picker, persists the choice, and restarts the
-	// TUI with the new root. Doing it this way (quit-and-restart rather
-	// than swapping models in place) keeps the TUI's per-session state
-	// (filters, cursors, fetched advisories) cleanly tied to one root.
+	// `r` chooses another projects folder. The terminal app quits, and the caller
+	// shows the picker and starts a new one. Restarting keeps filters, cursors
+	// and fetched advisories tied to one folder.
 	case "r":
 		m.RequestRootChange = true
 		return m, tea.Quit
@@ -410,14 +399,9 @@ func (m Model) handleUpdatePickerKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// initiateUpdate starts the update flow for the focused package.
-//
-//   - updateAll=true: jump to the "update everything in the focused package's
-//     project" path. This is the U keybinding, kept for parity with the old
-//     ProjectsView shortcut even though projects aren't a top-level view now.
-//   - updateAll=false (the `u` key): open the project picker. If the user has
-//     pre-selected projects in the detail pane via `space`, the picker
-//     respects that selection instead of defaulting to all-outdated.
+// initiateUpdate starts the update flow for the focused package. With updateAll
+// (the `U` key) it asks to update every dependency in the package's most
+// outdated project. Otherwise it opens the project picker.
 func (m Model) initiateUpdate(updateAll bool) (Model, tea.Cmd) {
 	if m.cursor >= len(m.filteredItems) {
 		return m, nil
@@ -426,8 +410,6 @@ func (m Model) initiateUpdate(updateAll bool) (Model, tea.Cmd) {
 	item := m.filteredItems[m.cursor]
 
 	if updateAll {
-		// "Update all" jumps into the first outdated project for the focused
-		// package and runs the package manager's update-all command there.
 		target := m.firstOutdatedPackageTarget(item.key)
 		if target == nil {
 			m.statusMsg = fmt.Sprintf("%s is already up to date everywhere.", item.key)
@@ -680,10 +662,7 @@ func renderUpdateProgressStatus(msg updateProgressMsg) string {
 	)
 }
 
-// openInEditor opens the first outdated project for the focused package in
-// the user's editor. The cursor sits on a package, not a project, so we
-// resolve "the project that owns the most-urgent outdated version" before
-// launching.
+// openInEditor opens the focused package's most outdated project in VS Code.
 func (m Model) openInEditor() (Model, tea.Cmd) {
 	if m.cursor >= len(m.filteredItems) {
 		return m, nil
@@ -692,9 +671,8 @@ func (m Model) openInEditor() (Model, tea.Cmd) {
 	item := m.filteredItems[m.cursor]
 	target := m.firstOutdatedPackageTarget(item.key)
 	if target == nil {
-		// Nothing outdated — fall back to the first project that depends on
-		// this package at all, so the key still does *something* useful when
-		// the user is browsing in `all` scope.
+		// Nothing is outdated, so open the first project that uses this package.
+		// The key then still works in the `all` scope.
 		for _, p := range m.scanResult.Projects {
 			for _, dep := range p.Dependencies {
 				if dep.Name == item.key {
@@ -716,7 +694,6 @@ func (m Model) openInEditor() (Model, tea.Cmd) {
 	return m, nil
 }
 
-// buildFilteredItems rebuilds the list items for the current view,
 func openEditorCmd(path string) *exec.Cmd {
 	return exec.Command("code", path)
 }

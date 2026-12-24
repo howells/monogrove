@@ -297,17 +297,14 @@ final class MonogroveUITests: XCTestCase {
         }
     }
 
-    /// Exercises the complete visual-state matrix on GitHub's Intel runner
-    /// without comparing it to Apple-Silicon pixel baselines.
+    /// Renders every fixture at both supported widths and in both appearances on
+    /// GitHub's Intel runner.
     ///
-    /// AppKit text is rasterized differently on x86_64 and arm64, so an exact
-    /// cross-architecture comparison reports widespread differences even when
-    /// the rendered interface is correct. The hosted Intel runner also stalls
-    /// for roughly a minute whenever XCUITest synthesizes a pointer or keyboard
-    /// event. This smoke test deliberately uses only process launches and native
-    /// window captures: it still proves that every fixture renders at both
-    /// supported widths and appearances, while the full interaction and strict
-    /// pixel suite remains the release gate on Apple Silicon.
+    /// It doesn't compare them with the Apple Silicon baselines, because AppKit
+    /// draws text differently on x86_64 and arm64 and a correct interface would
+    /// fail. It also sends no pointer or keyboard events, since each one stalls the
+    /// hosted runner for about a minute. The full interaction and pixel tests run
+    /// on Apple Silicon before a release.
     func testCIRendersEveryMajorStateAtBothWidthsAndAppearances() {
         for width in [1_280, 1_040] {
             for appearance in ["Light", "Dark"] {
@@ -360,11 +357,9 @@ final class MonogroveUITests: XCTestCase {
 
     private func capture(name: String) {
         let window = app.windows.firstMatch
-        // XCUITest leaves the pointer wherever the preceding launch or test
-        // happened to finish. AppKit hover states are real UI, so capturing at
-        // that arbitrary position makes an otherwise identical baseline flaky.
-        // Park the pointer over the inert centre of the titlebar before every
-        // visual assertion; this also mirrors how the baselines are recorded.
+        // XCUITest leaves the pointer wherever the last launch or test finished,
+        // and a hover state there would change the picture. Park it over the empty
+        // centre of the title bar, as when the baselines are recorded.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).hover()
         let screenshot = window.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)

@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// TestCheckSendsInstallSourceQueryParams confirms anonymous telemetry rides
-// on the appcast fetch when an install source is configured. The Vercel
-// access logs aggregate these into install-method breakdowns.
+// TestCheckSendsInstallSourceQueryParams confirms the request carries the
+// install source and version when a source is configured.
 func TestCheckSendsInstallSourceQueryParams(t *testing.T) {
 	t.Parallel()
 
@@ -37,8 +36,7 @@ func TestCheckSendsInstallSourceQueryParams(t *testing.T) {
 }
 
 // TestCheckOmitsTelemetryWhenSourceUnset confirms the bare URL is fetched
-// when no install source is configured — i.e. tests + library users get no
-// surprise query params.
+// when no install source is configured.
 func TestCheckOmitsTelemetryWhenSourceUnset(t *testing.T) {
 	t.Parallel()
 
@@ -88,9 +86,8 @@ const sampleFeed = `<?xml version="1.0" encoding="utf-8"?>
    </channel>
 </rss>`
 
-// TestCheckPicksHighestNewerVersion confirms we return the newest item, not
-// just the first match — feeds are typically newest-first but shouldn't
-// rely on order.
+// TestCheckPicksHighestNewerVersion confirms we return the newest item,
+// whatever order the feed lists them in.
 func TestCheckPicksHighestNewerVersion(t *testing.T) {
 	t.Parallel()
 
@@ -132,9 +129,8 @@ func TestCheckSkipsCurrentOrOlder(t *testing.T) {
 	}
 }
 
-// TestCheckRespectsMinimumOSVersion confirms a newer release that requires
-// a macOS we're not on doesn't get offered — would be a frustrating "update
-// available" notification with no way to actually install it.
+// TestCheckRespectsMinimumOSVersion confirms a release that needs a later
+// macOS than the running one isn't offered.
 func TestCheckRespectsMinimumOSVersion(t *testing.T) {
 	t.Parallel()
 

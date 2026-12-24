@@ -7,8 +7,8 @@ import (
 	"github.com/howells/monogrove/internal/scanner"
 )
 
-// buildFilteredItems builds the workspace package list from the current scope,
-// filter text, and scan result. The dashboard view doesn't use this list.
+// buildFilteredItems builds the package list from the current scope, filter text
+// and scan result.
 func (m *Model) buildFilteredItems() {
 	if m.scanResult == nil {
 		m.filteredItems = nil

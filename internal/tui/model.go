@@ -1,4 +1,3 @@
-// Package tui implements the interactive terminal UI for Monogrove.
 package tui
 
 import (
@@ -9,9 +8,7 @@ import (
 	"github.com/howells/monogrove/internal/updater"
 )
 
-// Scope filters the workspace package list. It's the single inline chip
-// row that replaced the old per-view tabs (and now also replaces the
-// workspace/dashboard split — there's only one screen).
+// Scope filters the package list. The scopes are the row of chips above it.
 type Scope int
 
 const (
@@ -35,16 +32,14 @@ func (s Scope) String() string {
 type Phase int
 
 const (
-	Scanning    Phase = iota // Currently scanning ~/Sites
+	Scanning    Phase = iota // Reading the projects folder
 	Fetching                 // Querying npm registry
 	Ready                    // Data loaded, interactive mode
 	Updating                 // Running an update command
 	ShowingHelp              // Help overlay is visible
 )
 
-// Model is the root state for the entire TUI application.
-// In React terms, this is your top-level component's state.
-// Every field here is part of the UI state.
+// Model is the terminal app's state.
 type Model struct {
 	// Core data
 	scanResult    *scanner.ScanResult
@@ -66,12 +61,9 @@ type Model struct {
 	height     int             // Terminal height (updated on resize)
 	pulseOn    bool            // Toggle for the status pill dot pulse
 
-	// RequestRootChange — set to true when the user presses `r` to ask
-	// for the root-directory picker. The TUI quits, the parent
-	// (cmd/monogrove/main.go) sees this flag and re-enters first-run,
-	// then restarts the TUI with the chosen path. Lives on Model rather
-	// than as a side-effect because Bubbletea's `Run()` returns the
-	// final model — that's how state escapes the TUI.
+	// RequestRootChange is set when the user presses `r` to choose another
+	// projects folder. The terminal app quits, and cmd/monogrove/main.go reads
+	// this from the final model, shows the picker and starts a new one.
 	RequestRootChange bool
 
 	// Scanning state
@@ -101,9 +93,7 @@ type Model struct {
 	advisory *advisory.Client
 }
 
-// listItem is a generic item in any of the list views.
-// Each view (packages, projects, outdated) renders different data,
-// but they all share this navigation structure.
+// listItem is one row of the package list.
 type listItem struct {
 	key     string // Unique identifier
 	primary string // Main display text
@@ -125,8 +115,6 @@ type updateTarget struct {
 }
 
 // scanDoneMsg is sent when the filesystem scan completes.
-// In Bubbletea, you communicate between async operations and the UI
-// using "messages" — they're like Redux actions or custom events.
 type scanDoneMsg struct {
 	result *scanner.ScanResult
 	err    error
@@ -171,7 +159,6 @@ type updateProgressMsg struct {
 }
 
 // NewModel creates the initial model state.
-// This is called once when the app starts.
 func NewModel(rootDir string) Model {
 	return Model{
 		rootDir:         rootDir,
@@ -185,9 +172,3 @@ func NewModel(rootDir string) Model {
 		statusMsg:       "Scanning projects...",
 	}
 }
-
-// Init is called once when the program starts. It returns an initial command
-// to execute. We use it to kick off the filesystem scan.
-//
-// tea.Cmd is like a thunk in Redux — a function that does async work and
-// returns a message when done. The framework runs it in the background

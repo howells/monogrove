@@ -1,11 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The geometry contract inherited from the original Monogrove interface.
-///
-/// These are named product decisions, not generic spacing increments. Keeping
-/// them here lets native views express intent and ensures the 1280 × 820
-/// reference composition remains stable as the implementation evolves.
+/// The interface's fixed sizes, named for what they measure and drawn for a
+/// 1280 × 820 reference window.
 enum MonogroveMetrics {
     enum Workspace {
         static let initialWidth: CGFloat = 1_280
@@ -154,8 +151,6 @@ private struct MonogroveHoverSurface: ViewModifier {
 }
 
 extension View {
-    /// Applies the shared, Reduce Motion-aware hover treatment used by compact
-    /// rows and controls throughout the workspace.
     /// A row in a plain list. The list insets it by `Layout.outset`, so the row
     /// pads itself by the rest of the way to `Layout.edge`.
     func monogroveListRow() -> some View {
@@ -165,6 +160,8 @@ extension View {
             .listRowBackground(Color.clear)
     }
 
+    /// Applies the hover treatment shared by compact rows and controls. It respects
+    /// Reduce Motion.
     func monogroveHoverSurface(
         cornerRadius: CGFloat = 0,
         isEnabled: Bool = true

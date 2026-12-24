@@ -1,5 +1,5 @@
-// Package desktop exposes Monogrove's core workflows in shapes that are convenient
-// for a graphical desktop app.
+// Package desktop provides Monogrove's scan, review and update workflows to the
+// Mac app and the command line.
 package desktop
 
 import (
@@ -56,9 +56,8 @@ func (s *Service) RootDir() string {
 	return s.rootDir
 }
 
-// SetRootDir replaces the workspace root and invalidates any cached snapshot.
-// The project filter is also reset — a filter scoped to one root is
-// meaningless under another.
+// SetRootDir replaces the workspace root. It also clears the cached snapshot
+// and the project filter, which belong to the old root.
 func (s *Service) SetRootDir(dir string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,13 +111,12 @@ type RegistryError struct {
 	Reason  string `json:"reason"`
 }
 
-// ProjectListing is the lightweight project shape used for the project picker.
-// Unlike Project, it doesn't require analysis — just enumeration.
+// ProjectListing is a project as the picker shows it, available without
+// analysis.
 //
-// MonorepoRoot is the path to the parent monorepo root, empty for standalone
-// projects. IsMonorepoRoot is true when this listing IS itself a monorepo
-// root — its workspace packages reference its path via MonorepoRoot.
-// Together these let the picker render a hierarchical tree.
+// MonorepoRoot is the path to the parent monorepo, empty for standalone
+// projects. IsMonorepoRoot is true for the monorepo itself. The picker builds
+// its tree from the two.
 type ProjectListing struct {
 	Name           string `json:"name"`
 	Path           string `json:"path"`
@@ -168,7 +166,7 @@ type PackageSpread struct {
 	Guidance []DependencyGuidance `json:"guidance,omitempty"`
 }
 
-// AdvisoryRef is the lightweight per-package advisory shape exposed to the UI.
+// AdvisoryRef is one advisory as the UI receives it.
 type AdvisoryRef struct {
 	ID       string `json:"id"`       // GHSA-... or CVE-...
 	Summary  string `json:"summary"`  // one-line description
@@ -176,7 +174,7 @@ type AdvisoryRef struct {
 	URL      string `json:"url,omitempty"`
 }
 
-// DependencyGuidance is a lightweight, dismissible editorial note exposed to the UI.
+// DependencyGuidance is one dismissible editorial note as the UI receives it.
 type DependencyGuidance struct {
 	ID             string `json:"id"`
 	Category       string `json:"category"`
@@ -199,10 +197,11 @@ type VersionUsage struct {
 	Severity string   `json:"severity"`
 }
 
-// UpdateStrategy controls how target versions are picked for major bumps.
-//   - "currentRange" — ask the package manager for the newest version allowed by package.json
-//   - "nextMajor"    — stair-step to the next available major's latest patch
-//   - "latest"       — go straight to the newest version
+// UpdateStrategy controls how target versions are picked.
+//   - "currentRange": the newest version allowed by package.json
+//   - "security": the nearest published version that clears known advisories
+//   - "nextMajor": the latest patch of the next available major
+//   - "latest": the newest version
 type UpdateStrategy string
 
 const (
@@ -254,19 +253,17 @@ type UpdateRequest struct {
 	Strategy UpdateStrategy `json:"strategy,omitempty"`
 }
 
-// ProjectUpdateRequest describes a project-scoped bulk update — every
-// outdated dependency across one or more projects is moved according to the
-// requested strategy. Single-project requests pass a one-element Projects list.
+// ProjectUpdateRequest updates every outdated dependency in one or more
+// projects with the same strategy.
 type ProjectUpdateRequest struct {
 	PlanID   string         `json:"planId,omitempty"`
 	Projects []string       `json:"projects"`
 	Strategy UpdateStrategy `json:"strategy,omitempty"`
 }
 
-// UpdatePlan describes a reviewed dry-run. ProjectScope is set for
-// project-scoped bulk plans (one entry per project the user picked); it's
-// the discriminator the runner uses to tell project-scoped from
-// per-package plans.
+// UpdatePlan describes a reviewed dry run. ProjectScope lists the projects a
+// bulk plan covers. It is empty for per-package plans, which is how the runner
+// tells the two apart.
 type UpdatePlan struct {
 	GitStatus        map[string]string `json:"gitStatus,omitempty"`
 	Baseline         map[string]string `json:"baseline,omitempty"`
@@ -909,9 +906,8 @@ func (s *Service) ensureLoaded(ctx context.Context) (*groveapp.LoadResult, error
 }
 
 // BuildProjectUpdatePlan returns one update command per outdated dependency
-// across the named projects. Targets are sorted by severity (worst first)
-// then project then package so the dry-run preview presents the riskiest
-// changes up top regardless of how many projects the user picked.
+// across the named projects, sorted by severity (worst first), then project,
+// then package.
 func BuildProjectUpdatePlan(
 	result *scanner.ScanResult,
 	registryData map[string]*registry.PackageInfo,
@@ -1013,11 +1009,7 @@ func BuildProjectUpdatePlan(
 
 // BuildUpdatePlan finds outdated package usages in the selected project subset.
 //
-// The strategy controls major-bump targeting: "latest" jumps to the newest
-// version (default behavior); "nextMajor" picks the latest patch of the next
-// available major above the project's current version (stair-step upgrade).
-// For patch and minor severities, strategy is ignored — there's no risk
-// asymmetry to manage.
+// See resolveTargetVersion for how each strategy picks a version.
 func BuildUpdatePlan(
 	result *scanner.ScanResult,
 	registryData map[string]*registry.PackageInfo,
@@ -1224,9 +1216,8 @@ func newPackageSpread(spread analyzer.PackageSpread, advisoryData map[string][]a
 		})
 	}
 
-	// Filter advisories down to the ones that actually affect a version we
-	// have installed. The full list from OSV may include advisories for
-	// other version ranges that nobody in this workspace uses.
+	// Keep the advisories that affect an installed version. OSV lists every
+	// advisory for the package.
 	affecting := map[string]bool{}
 	for _, check := range spread.Checks {
 		for _, id := range check.Advisories {
@@ -1249,7 +1240,7 @@ func newPackageSpread(spread analyzer.PackageSpread, advisoryData map[string][]a
 			})
 		}
 	}
-	// Worst severity first so the UI shows the scariest at the top.
+	// Worst severity first.
 	sort.SliceStable(advisories, func(i, j int) bool {
 		return advisorySeverityRank(advisories[i].Severity) > advisorySeverityRank(advisories[j].Severity)
 	})
@@ -1333,23 +1324,6 @@ func dependencyKindFromString(name string) scanner.DependencyKind {
 	return scanner.Production
 }
 
-// resolveTargetVersion picks the install target for a dep based on strategy.
-//
-// For "currentRange": keep the package.json range and let the package manager
-// resolve the newest lockfile version still allowed by that declaration.
-//
-// For "nextMajor" + a major/critical severity: walk pkgInfo.MajorTips to find
-// the smallest major above the dep's current major, and return that major's
-// latest patch. This handles skipped majors gracefully — if the package went
-// v3 → v5 with no v4, a v3 project's "next" still resolves to v5's tip.
-//
-// Patch and minor bumps use dep.Latest for "nextMajor" — there's no
-// stair-stepping to do, and the user wouldn't expect their patch updates to be
-// artificially held back.
-//
-// If the strategy can't be honored (no MajorTips, no next major found, or
-// dep version is unparseable), we fall back to dep.Latest. The user gets the
-// safer default behavior rather than an error.
 // catalogRootFor returns the workspace root whose pnpm-workspace.yaml holds the
 // catalog for this project.
 func catalogRootFor(p scanner.Project) string {
@@ -1433,6 +1407,15 @@ func newCatalogTarget(
 	}, true
 }
 
+// resolveTargetVersion picks the version to install.
+//
+//   - "currentRange" keeps the package.json range and lets the package manager
+//     choose the newest version it allows.
+//   - "nextMajor", for major and critical updates, takes the latest patch of the
+//     smallest later major in pkgInfo.MajorTips. A v3 project moves to v5 when
+//     the package never published a v4.
+//   - Everything else takes dep.Latest. So does "nextMajor" when no later major
+//     can be found.
 func resolveTargetVersion(dep scanner.Dependency, pkgInfo *registry.PackageInfo, strategy UpdateStrategy) string {
 	if strategy == StrategyCurrentRange {
 		return currentRangeTarget(dep)
@@ -1503,7 +1486,7 @@ func parseMajor(version string) (int, bool) {
 	v := strings.TrimLeft(strings.TrimSpace(version), "^~>=<v ")
 	dotIdx := strings.IndexByte(v, '.')
 	if dotIdx <= 0 {
-		// Single-segment version like "4" — treat the whole thing as major.
+		// Single-segment version like "4": all of it is the major.
 		major, err := strconv.Atoi(v)
 		if err != nil {
 			return 0, false
@@ -1534,7 +1517,8 @@ func severityRank(severity string) int {
 	}
 }
 
-// SetAdvisoryPermission records an explicit package-scoped public disclosure decision.
+// SetAdvisoryPermission records whether this package's name may be sent to the
+// public advisory service.
 func (s *Service) SetAdvisoryPermission(name string, allowed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

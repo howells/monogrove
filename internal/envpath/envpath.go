@@ -4,8 +4,8 @@
 //
 // macOS GUI apps inherit a minimal PATH from launchd (/usr/bin:/bin:/usr/sbin:/sbin)
 // and never see the user's shell config. Without this, exec.LookPath("pnpm")
-// fails for every user who installed pnpm via Homebrew, the standalone
-// installer, or corepack — which is most of them.
+// fails for anyone who installed pnpm with Homebrew, the standalone installer
+// or corepack.
 package envpath
 
 import (

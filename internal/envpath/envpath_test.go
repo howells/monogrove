@@ -42,7 +42,7 @@ func TestAugmentPrependsExistingDirOnce(t *testing.T) {
 func TestAugmentSkipsMissingDirs(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv("HOME", tmp) // empty home — no candidate dirs exist
+	t.Setenv("HOME", tmp) // empty home, so no candidate dirs exist
 
 	before := os.Getenv("PATH")
 	Augment()

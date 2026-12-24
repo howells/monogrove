@@ -1,11 +1,7 @@
 import Foundation
 
-/// Deterministic, production-shaped data used by previews, visual baselines,
-/// performance checks, and the explicitly requested UI fixture launch mode.
-///
-/// Keeping it outside the transport/domain models makes it impossible to
-/// mistake fixture data for protocol behavior while retaining one canonical
-/// visual contract for the application.
+/// Fixed, realistic data for previews, screenshot baselines, performance checks and
+/// the UI tests' fixture launch mode.
 enum PreviewFixtures {
     static let workspace = Snapshot(
         rootDir: "/Users/sample/Sites",
@@ -34,13 +30,11 @@ enum PreviewFixtures {
         advisoryErrorDetails: nil
     )
 
-    /// A deliberately small accessibility tree for interaction-focused UI
-    /// tests. XCTest asks macOS to serialize every accessible row whenever it
-    /// evaluates a query. Keeping 631 packages and hundreds of update targets
-    /// in those tests made the hosted Intel runner spend tens of seconds on a
-    /// single `exists` check, even though the native tables themselves remain
-    /// virtualized and fast. Large-data performance and screenshot tests still
-    /// use `workspace`; this variant changes only off-screen fixture volume.
+    /// A small workspace for UI tests that click and type. XCTest asks macOS to
+    /// serialize every accessible row each time it evaluates a query, and with 631
+    /// packages and hundreds of update targets a single `exists` check took tens
+    /// of seconds on the hosted Intel runner. Performance and screenshot tests
+    /// still use `workspace`.
     static let interactionWorkspace: Snapshot = {
         let interactionPackages = packages.prefix(24).map { package in
             PackageSpread(

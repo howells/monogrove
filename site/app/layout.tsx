@@ -95,9 +95,7 @@ export default function RootLayout({
 }) {
   return (
     <html className={mono.variable} lang="en">
-      {/* `antialiased` enables -webkit-font-smoothing on macOS/iOS so
-          system text renders without the pixel crunch the default would
-          impose. It's also part of the `letsgo` checklist. */}
+      {/* `antialiased` stops macOS and iOS drawing system text too heavy. */}
       <body className="antialiased">
         <script
           type="application/ld+json"

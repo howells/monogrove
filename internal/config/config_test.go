@@ -7,9 +7,8 @@ import (
 	"testing"
 )
 
-// TestLoadMissingReturnsNil — a non-existent config file is the signal
-// for first-run setup. Load must distinguish this from a parse failure
-// or permission error so callers can branch on it.
+// TestLoadMissingReturnsNil checks that a missing file returns nil without an
+// error. Callers treat that as first-run setup.
 func TestLoadMissingReturnsNil(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg, err := Load()
@@ -21,9 +20,8 @@ func TestLoadMissingReturnsNil(t *testing.T) {
 	}
 }
 
-// TestSaveThenLoadRoundtrip — verifies the on-disk format is stable.
-// If you intentionally change the JSON shape, update this test along
-// with bumping SchemaVersion.
+// TestSaveThenLoadRoundtrip checks the on-disk format. If you change the JSON
+// shape on purpose, update this test and bump SchemaVersion.
 func TestSaveThenLoadRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -48,8 +46,8 @@ func TestSaveThenLoadRoundtrip(t *testing.T) {
 	}
 }
 
-// TestSaveCreatesParentDirectories — an unconfigured machine has no
-// ~/.config/monogrove yet. Save must create it transparently.
+// TestSaveCreatesParentDirectories covers a new machine, which has no
+// ~/.config/monogrove yet.
 func TestSaveCreatesParentDirectories(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "deeply", "nested"))
@@ -63,8 +61,7 @@ func TestSaveCreatesParentDirectories(t *testing.T) {
 	}
 }
 
-// TestPathRespectsXDG — ensures we honor XDG_CONFIG_HOME. Some users
-// override this; CI systems sometimes set it to control isolation.
+// TestPathRespectsXDG checks that XDG_CONFIG_HOME is used when it is set.
 func TestPathRespectsXDG(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-test")
 	p, err := Path()
@@ -77,8 +74,8 @@ func TestPathRespectsXDG(t *testing.T) {
 	}
 }
 
-// TestPathFallsBackToHomeConfig — when XDG is unset, we use
-// ~/.config which is the documented default per XDG basedir spec.
+// TestPathFallsBackToHomeConfig checks that ~/.config, the XDG default, is
+// used when XDG_CONFIG_HOME is unset.
 func TestPathFallsBackToHomeConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	p, err := Path()
@@ -92,9 +89,8 @@ func TestPathFallsBackToHomeConfig(t *testing.T) {
 	}
 }
 
-// TestLoadInvalidJSONReturnsError — corrupt config shouldn't be
-// silently treated as missing; that would clobber the user's settings
-// on next save.
+// TestLoadInvalidJSONReturnsError checks that a corrupt file isn't treated as
+// missing. If it were, the next save would overwrite the user's settings.
 func TestLoadInvalidJSONReturnsError(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -110,8 +106,8 @@ func TestLoadInvalidJSONReturnsError(t *testing.T) {
 	}
 }
 
-// TestSaveStampsSchemaVersion — guards against callers passing a Config
-// without a version (the common case) and the file ending up unmarked.
+// TestSaveStampsSchemaVersion checks that Save sets the version when the
+// caller leaves it out.
 func TestSaveStampsSchemaVersion(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -129,14 +125,13 @@ func TestSaveStampsSchemaVersion(t *testing.T) {
 	}
 }
 
-// TestSuggestRootsFiltersToExisting — the suggestion list must only
-// contain paths that exist; offering ~/Sites when it doesn't exist
-// would be a confusing first-run experience.
+// TestSuggestRootsFiltersToExisting checks that only folders that exist are
+// suggested.
 func TestSuggestRootsFiltersToExisting(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	// Create only "Sites" — others should be omitted.
+	// Create only "Sites", so the others should be left out.
 	if err := os.Mkdir(filepath.Join(home, "Sites"), 0o755); err != nil {
 		t.Fatal(err)
 	}

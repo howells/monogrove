@@ -108,11 +108,9 @@ func TestWriteLoadDiagnosticsSeparatesPrivacySkipsFromFailures(t *testing.T) {
 	}
 }
 
-// TestResolveRootDirReturnsEmptyWhenNoSource — the no-default contract.
-// `monogrove` with no flag, no env, and no config returns an empty
-// rootDir; main() then routes to first-run setup. The previous
-// implementation silently fell back to ~/Sites, which only worked for
-// users who happened to follow that convention.
+// TestResolveRootDirReturnsEmptyWhenNoSource checks that rootDir is empty when
+// there is no flag, environment variable or config. main() then runs first-run
+// setup.
 func TestResolveRootDirReturnsEmptyWhenNoSource(t *testing.T) {
 	t.Setenv("MONOGROVE_ROOT", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // ensure no on-disk config
@@ -128,9 +126,8 @@ func TestResolveRootDirReturnsEmptyWhenNoSource(t *testing.T) {
 	}
 }
 
-// TestResolveRootDirReadsConfig — the saved-choice fallback. After a
-// user sets a root via the picker or `monogrove config set-root`, the
-// CLI should pick it up automatically on subsequent runs.
+// TestResolveRootDirReadsConfig checks that a folder saved by the picker or
+// `monogrove config set-root` is used on later runs.
 func TestResolveRootDirReadsConfig(t *testing.T) {
 	t.Setenv("MONOGROVE_ROOT", "")
 	xdg := t.TempDir()

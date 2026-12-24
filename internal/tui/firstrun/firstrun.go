@@ -1,11 +1,8 @@
-// Package firstrun is the Bubbletea-based first-run setup picker shown
-// when Monogrove starts with no configured workspace root.
+// Package firstrun is the setup screen shown when Monogrove starts with no
+// projects folder.
 //
-// The flow: detect existing common project directories, show a numbered
-// list, accept a digit to pick or "c" to type a custom path, then save
-// the choice to config and return it. The whole interaction is one
-// screen — first-run should feel like a single deliberate decision,
-// not a multi-step wizard.
+// It lists the common project folders that exist. A digit picks one, "c" takes a
+// typed path, and the choice is saved to config and returned.
 package firstrun
 
 import (
@@ -128,7 +125,7 @@ func (m model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.result = m.suggestions[m.cursor]
 			return m, tea.Quit
 		}
-		// "Other..." row — switch to custom-path entry.
+		// The "Other..." row switches to typing a path.
 		m.mode = modeCustom
 		m.statusMsg = ""
 	case "c":
@@ -173,8 +170,7 @@ func (m model) updateCustom(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// View styling — kept simple. Lipgloss for color/weight; no boxes,
-// no gradients. Matches the rest of the TUI's restraint.
+// Styles used by View.
 var (
 	titleStyle  = lipgloss.NewStyle().Bold(true)
 	mutedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))

@@ -116,8 +116,8 @@ func laterStable(version, installed string) bool {
 	return semver.Prerelease("v"+version) == "" && semver.Compare("v"+version, "v"+installed) > 0
 }
 
-// NotableRelease identifies explicit publisher statements. It is a review
-// candidate filter, never a claim that the change applies to local code.
+// NotableRelease finds explicit statements by the publisher. A match makes the
+// release worth reviewing; it doesn't mean the change affects local code.
 func NotableRelease(excerpt string) bool {
 	text := strings.ToLower(excerpt)
 	for _, statement := range []string{"performance", "faster", "security", "vulnerability", "cve-", "ghsa-", "breaking change", "deprecat", "end of support", "drop support", "compatibility", "experimental"} {

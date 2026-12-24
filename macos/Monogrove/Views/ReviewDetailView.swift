@@ -2,9 +2,9 @@ import SwiftUI
 
 /// The detail column of the dependency review.
 ///
-/// Every item opens the same way: a 40-point header with the decision's
-/// actions, then a band of measured facts divided by rules, then the evidence
-/// the user selects projects from. Facts replace explanatory sentences.
+/// Every item opens the same way: a 40-point header with the decision's actions, a
+/// band of facts divided by rules, then the evidence, where the user selects
+/// projects.
 struct ReviewDetailColumn: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -238,8 +238,8 @@ private struct Fact<Value: View>: View {
     }
 }
 
-/// Three steps, filled by level. Used for publisher-independent judgements
-/// such as confidence and effort, where a word alone is easy to skim past.
+/// Three steps, filled by level, for judgements such as confidence and effort. A
+/// word alone is easy to skim past.
 private struct LevelMeter: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -433,8 +433,8 @@ private struct RuledList<Item: Identifiable, Row: View>: View {
 
 // MARK: - Finding
 
-/// The signature drawing of the review: how a vulnerable package reaches a
-/// project, from the project root to the affected leaf.
+/// Draws how a vulnerable package reaches a project, from the project root to the
+/// affected package.
 private struct ExposurePath: View {
     @Environment(MonogroveTheme.self) private var theme
 

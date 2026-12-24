@@ -1,9 +1,8 @@
 import type { MetadataRoute } from "next";
 
 /**
- * sitemap.xml — the homepage plus the two content routes. `lastModified`
- * uses build time, which is what Vercel deploys care about; switch to
- * git-based per-route mtime once these routes change independently.
+ * The homepage, changelog and privacy page. `lastModified` is the build time;
+ * switch to each route's git date if they start to change separately.
  */
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date();

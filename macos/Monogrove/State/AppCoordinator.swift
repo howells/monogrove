@@ -12,12 +12,8 @@ enum AppSheet: Identifiable {
     }
 }
 
-/// The application action boundary and owner of presentation-facing state.
-///
-/// `@MainActor` makes UI state main-thread-only at compile time. `@Observable`
-/// lets SwiftUI track the individual properties a view reads, much like a
-/// fine-grained frontend store. Expensive I/O remains inside the `CoreClient`
-/// and progress-coalescing actors rather than running on the UI actor.
+/// Handles user actions and owns the state the views show. File, network and
+/// helper work runs in `CoreClient` and the progress actor, off the main actor.
 @MainActor
 @Observable
 final class AppCoordinator {
@@ -35,8 +31,7 @@ final class AppCoordinator {
     var installCLIMessage: String?
     private(set) var dismissedGuidanceIDs: Set<String>
 
-    // Infrastructure references do not participate in rendering. Marking them
-    // ignored prevents observation work and makes the state boundary explicit.
+    // Views never read these, so they are not observed.
     @ObservationIgnored private let client: CoreClient?
     @ObservationIgnored private let guidanceDefaults: UserDefaults
     @ObservationIgnored private let progressEvents = ProgressEventCoalescer()
@@ -60,8 +55,8 @@ final class AppCoordinator {
     }
 
 #if DEBUG
-    /// Seeds deterministic native states for XCUITest without weakening the
-    /// production helper boundary. The hook is compiled out of Release builds.
+    /// Puts the app in a fixed state for UI tests. Not compiled into Release
+    /// builds.
     @discardableResult
     func prepareUITestFixtureIfRequested(
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -71,9 +66,8 @@ final class AppCoordinator {
         }
         usesUITestFixture = true
 
-        // Interaction tests opt into a compact accessibility tree. Visual and
-        // performance fixtures keep the production-sized data set, so this is
-        // a test-harness concern rather than application behavior.
+        // Tests that click and type use the small workspace. Screenshot and
+        // performance tests use the full-size one.
         let fixtureWorkspace = environment["MONOGROVE_UI_INTERACTION_FIXTURE"] == "1"
             ? PreviewFixtures.interactionWorkspace
             : PreviewFixtures.workspace
@@ -254,8 +248,6 @@ final class AppCoordinator {
         }
     }
 
-    /// Loads an immutable workspace snapshot. A newer load supersedes the old
-    /// request, matching switchMap/latest-wins behaviour in reactive web code.
     var investigationDraft: InvestigationDraft?
 
     func investigate(_ package: String, projects: [String]) async {
@@ -281,6 +273,7 @@ final class AppCoordinator {
         } catch { setFailure(error) }
     }
 
+    /// Loads a workspace snapshot. A newer load cancels the one before it.
     func load(projectFilter: [String]? = nil, preservingFinalResult: Bool = false, force: Bool = false) async {
         guard let client else { return }
         let requestID = UUID()

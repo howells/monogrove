@@ -3,7 +3,7 @@ import Link from "next/link";
 import { SiteHeader } from "./_components/site-header";
 import { SitePageShell } from "./_components/site-page-shell";
 
-/** 404 — the homepage's hero treatment, with one way out. */
+/** The 404 page: the homepage's hero treatment, with one way out. */
 export default function NotFound() {
   return (
     <SitePageShell>

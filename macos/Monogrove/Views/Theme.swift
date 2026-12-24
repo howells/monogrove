@@ -3,12 +3,10 @@ import Observation
 import SwiftUI
 
 extension Font {
-    /// Reproduces the original React/Wails type scale literally. CSS pixels in
-    /// the canonical 1280 × 820 reference map one-to-one to macOS points.
+    /// Fixed point sizes, drawn for the 1280 × 820 reference window.
     ///
-    /// Do not replace these values with broad semantic text styles: doing so
-    /// collapses distinct sizes such as 11.5, 12.5, and 15 into the same
-    /// platform style and destroys the original hierarchy.
+    /// Don't replace them with semantic text styles. Those would merge sizes such
+    /// as 11.5 and 12.5 into one and flatten the hierarchy.
     static func monogrove(
         size: CGFloat,
         weight: Font.Weight = .regular,
@@ -41,11 +39,9 @@ enum AccessibleStatusColors {
     }
 }
 
-/// Saturated status colours used by non-text graphics such as six-point dots,
-/// distribution bars, and selection chips. Text keeps using
-/// `AccessibleStatusColors`, whose darker light-mode values meet contrast
-/// requirements. Keeping the two roles separate restores the crisp semantic
-/// accents from the original interface without weakening readable labels.
+/// Saturated status colours for graphics such as six-point dots, distribution bars
+/// and selection chips. Text uses `AccessibleStatusColors`, whose darker light-mode
+/// values meet contrast requirements.
 enum StatusGraphicColors {
     static let success = dynamic(
         light: MonogroveColors.rgb(0x008A57),
@@ -114,9 +110,8 @@ enum MonogroveColors {
     static let onAccent = dynamic(light: rgb(0xFFFFFF), dark: rgb(0x0F1B27))
 }
 
-/// Semantic SwiftUI colors backed by AppKit's dynamic `NSColor` values.
-/// Descendants receive this through the environment, so appearance and
-/// accessibility changes do not require passing a theme through every view.
+/// The app's colours, backed by AppKit's dynamic `NSColor` values so they follow
+/// appearance and accessibility changes. Views read them from the environment.
 @MainActor
 @Observable
 final class MonogroveTheme {

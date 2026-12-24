@@ -4,7 +4,7 @@ import { SiteHeader } from "../_components/site-header";
 import { SitePageShell } from "../_components/site-page-shell";
 
 /**
- * /privacy — what Monogrove sends, where, and why.
+ * /privacy: what Monogrove sends, where, and why.
  *
  * Written against the actual code paths. When one of these changes, change the
  * matching section: package lookups in internal/registry/registry.go, release

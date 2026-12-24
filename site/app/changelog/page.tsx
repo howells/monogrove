@@ -7,13 +7,8 @@ import { formatDownloadSize, readReleases } from "../_lib/appcast";
 import { RELEASES_URL } from "../_lib/links";
 
 /**
- * /changelog — the human-readable view of public/appcast.xml.
- *
- * The feed stays the sole source of release data: it is what the in-app
- * updater and Homebrew's livecheck read, so publishing a release updates
- * this page as a side effect and the two can't disagree. Parsing happens on
- * the server at build time (see ../_lib/appcast), and everything rendered
- * here is plain text — no dangerouslySetInnerHTML.
+ * /changelog, built from public/appcast.xml. Publishing a release updates that
+ * feed for the in-app updater and Homebrew's livecheck, and this page with it.
  */
 
 const description =

@@ -1,9 +1,5 @@
-// Package scanner walks a root directory (like ~/Sites) and finds all projects
-// that have dependency manifests (package.json, etc.).
-//
-// Think of this like a recursive directory search — it walks the filesystem,
-// looks for files that indicate "this is a project with dependencies", and
-// parses them into structured data.
+// Package scanner finds the JavaScript projects under a folder such as ~/Sites
+// and reads their package.json files, lockfiles and workspace settings.
 package scanner
 
 import (
@@ -20,21 +16,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// DependencyKind distinguishes between production and dev dependencies.
-// In TypeScript, you might use a union type: type Kind = "production" | "dev"
-// In Go, we use typed constants (called "iota enums").
+// DependencyKind is the package.json section a dependency is listed in.
 type DependencyKind int
 
 const (
-	Production DependencyKind = iota // iota starts at 0 and auto-increments
-	Dev                              // This gets value 1
+	Production DependencyKind = iota
+	Dev
 	Optional
 	Peer
 )
 
-// String makes DependencyKind printable. This is Go's equivalent of
-// implementing toString() — any type with a String() method gets used
-// automatically when you print it.
+// String returns the lowercase name, e.g. "production".
 func (k DependencyKind) String() string {
 	switch k {
 	case Production:
@@ -65,7 +57,7 @@ type UpdateSeverity int
 const Unknown UpdateSeverity = -1
 
 const (
-	Current  UpdateSeverity = iota // Up to date — nothing to do
+	Current  UpdateSeverity = iota // Up to date
 	Patch                          // e.g. 1.2.3 → 1.2.4 (bug fix)
 	Minor                          // e.g. 1.2.3 → 1.3.0 (new features, backwards compatible)
 	Major                          // e.g. 1.2.3 → 2.0.0 (breaking changes)
@@ -92,8 +84,6 @@ func (s UpdateSeverity) String() string {
 	}
 }
 
-// Dependency represents a single package dependency within a project.
-// This is like one line in your package.json's "dependencies" or "devDependencies".
 // Check records coverage separately from version drift and vulnerability severity.
 type Check struct {
 	Status      string     `json:"status"`
@@ -103,6 +93,7 @@ type Check struct {
 	Stale       bool       `json:"stale"`
 }
 
+// Dependency is one package listed in a project's package.json.
 type Dependency struct {
 	RegistryCheck    Check          `json:"registryCheck"`
 	AdvisoryCheck    Check          `json:"advisoryCheck"`
@@ -141,8 +132,7 @@ func (d Dependency) RegistryPackageName() string {
 	return d.Name
 }
 
-// PackageManager indicates which package manager a project uses.
-// We detect this by looking for lock files.
+// PackageManager is the package manager a project uses. See detectPackageManager.
 type PackageManager int
 
 const (
@@ -168,13 +158,11 @@ func (pm PackageManager) String() string {
 	}
 }
 
-// Project represents a single project directory that was found during scanning.
-// This holds everything we know about one project in ~/Sites.
+// Project is one directory with a package.json.
 //
-// In a monorepo, each workspace package (e.g. apps/web, packages/ui) is its
-// own Project — it has its own dependencies and its own update commands. The
-// monorepo's root package.json is also a Project (it usually has root-level
-// dev tools). MonorepoRoot links workspace packages back to their parent so
+// In a monorepo, each workspace package (e.g. apps/web, packages/ui) is its own
+// Project, with its own dependencies and update commands. So is the root, which
+// usually has the dev tools. MonorepoRoot links workspace packages back to it so
 // the UI can group them.
 type Project struct {
 	Name           string         // Display name (folder for standalone, "monorepo/path" for workspace packages)
@@ -188,13 +176,8 @@ type Project struct {
 	GroupDir       string         // Name of the grouping folder this repo lives in (e.g. "client-work"), empty for flat/top-level projects
 }
 
-// HealthSummary computes a quick count of dependencies by severity.
-// Returns a map like: {Current: 6, Minor: 2, Major: 1}
-//
-// In TypeScript, this would be: Record<UpdateSeverity, number>
-// In Go, it's map[UpdateSeverity]int
+// HealthSummary counts dependencies by severity, e.g. {Current: 6, Minor: 2, Major: 1}.
 func (p *Project) HealthSummary() map[UpdateSeverity]int {
-	// make() creates and initializes a map — similar to new Map() in JS
 	summary := make(map[UpdateSeverity]int)
 	for _, dep := range p.Dependencies {
 		summary[dep.Severity]++
@@ -213,13 +196,7 @@ func (p *Project) TotalOutdated() int {
 	return count
 }
 
-// packageJSON mirrors the structure of a package.json file.
-// We only parse the fields we care about. Go's JSON unmarshaling
-// silently ignores fields that aren't in the struct (unlike strict TS parsing).
-//
-// The `json:"name"` tags tell Go's JSON decoder which JSON field maps to
-// which struct field. Without these, it would try to match by field name
-// (case-insensitive), but being explicit is better.
+// packageJSON has the package.json fields the scanner reads.
 type packageJSON struct {
 	Name                 string            `json:"name"`
 	Dependencies         map[string]string `json:"dependencies"`
@@ -232,12 +209,10 @@ type packageJSON struct {
 	// either shape on demand.
 	Workspaces json.RawMessage `json:"workspaces,omitempty"`
 	// PackageManager is the Corepack-style declaration, e.g. "bun@1.3.4" or
-	// "pnpm@9.0.0". When present, it is the authoritative signal for which
-	// package manager owns the project — more reliable than lockfile sniffing,
-	// which gets fooled when (a) a project has no lockfile yet, (b) multiple
-	// lockfiles coexist after a migration, or (c) the package manager changed
-	// its lockfile name across versions (Bun 1.2+ uses `bun.lock`, older Bun
-	// used `bun.lockb`).
+	// "pnpm@9.0.0". When present it decides the package manager, because
+	// lockfiles can mislead: a new project may have none, a migrated one may
+	// have several, and Bun renamed its lockfile from `bun.lockb` to `bun.lock`
+	// in 1.2.
 	PackageManager string `json:"packageManager,omitempty"`
 }
 
@@ -388,8 +363,8 @@ func findWorkspacePatterns(projectDir string, readFile func(string) ([]byte, err
 // Go's filepath.Glob. Recursive suffix globstars (`packages/**`) are handled by
 // walking that subtree and collecting every package.json under it.
 //
-// Negation patterns ("!internal/private/*") are skipped — implementing exclude
-// semantics correctly is non-trivial, and most monorepos don't use them.
+// Negation patterns ("!internal/private/*") are ignored, so the packages they
+// exclude are still found.
 func expandWorkspaceManifests(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) ([]string, error) {
 	var manifests []string
 	seen := make(map[string]struct{})
@@ -529,14 +504,11 @@ type Scanner struct {
 	RootDir  string // The directory to scan (e.g. ~/Sites)
 	MaxDepth int    // How deep to look for package.json files
 
-	// readFile is an injectable filesystem seam used by focused scanner tests.
-	// Production scanners leave it nil and use os.ReadFile.
+	// readFile lets tests replace os.ReadFile, which is used when it is nil.
 	readFile func(string) ([]byte, error)
 }
 
-// New creates a Scanner with sensible defaults.
-// This is Go's equivalent of a constructor. By convention, Go uses
-// New<Type>() functions instead of constructors (there are no classes!).
+// New creates a Scanner for rootDir.
 func New(rootDir string) *Scanner {
 	return &Scanner{
 		RootDir:  rootDir,
@@ -591,22 +563,17 @@ func (i lockedVersionIndex) get(name string) string {
 	return i.fallback[name]
 }
 
-// Scan walks the root directory and finds all projects with package.json files.
-// It preserves the original non-context-aware API for CLI and TUI callers.
+// Scan is ScanContext without cancellation.
 func (s *Scanner) Scan() (*ScanResult, error) {
 	return s.ScanContext(context.Background())
 }
 
-// ScanContext walks the root directory and finds all projects with package.json
-// files. Discovery and parsing stop when ctx is cancelled.
+// ScanContext finds every project with a package.json under the root and parses
+// them with a bounded pool of workers. It stops when ctx is cancelled.
 //
-// In TypeScript, you'd use Promise.all() to parallelize. In Go, we use
-// a bounded pool of goroutines (lightweight threads) and sync.WaitGroup.
-//
-// Monorepo handling: after finding top-level package.json files, this checks
-// each one for workspace declarations (npm/yarn workspaces, pnpm-workspace.yaml,
-// or lerna.json) and expands them so each workspace package becomes its own
-// Project. This is the only correct behavior — workspace packages have
+// Monorepos declared by npm or Yarn workspaces, pnpm-workspace.yaml or
+// lerna.json are expanded so that each workspace package becomes its own
+// Project, because each has its own dependencies to update.
 // independent dependency sets and need independent updates.
 func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	start := time.Now()
@@ -631,8 +598,6 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	// Find all top-level package.json files (within MaxDepth, ignoring node_modules)
 	rootManifests, err := s.findManifests(ctx, root)
 	if err != nil {
-		// Go's error handling pattern: return the zero value + the error.
-		// There's no try/catch — the caller checks `if err != nil`.
 		return nil, fmt.Errorf("finding manifests: %w", err)
 	}
 
@@ -663,7 +628,7 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 			standalone = append(standalone, rootManifest)
 			continue
 		}
-		// Monorepo — add the root itself (it usually has dev tools), then
+		// Monorepo: add the root itself (it usually has dev tools), then
 		// expand workspace patterns and add each workspace package.json.
 		addManifest(rootManifest, projectDir)
 		workspaces, err := expandWorkspaceManifests(ctx, root, projectDir, patterns)
@@ -805,8 +770,6 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 		return result
 	}
 
-	// filepath.WalkDir is Go's equivalent of a recursive directory walk.
-	// It calls our function for every file/directory it finds.
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -827,11 +790,11 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 		if d.IsDir() {
 			name := d.Name()
 			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
-				return filepath.SkipDir // Tell WalkDir to skip this entire subtree
+				return filepath.SkipDir
 			}
 			switch {
 			case level < s.MaxDepth:
-				// Above the manifest level — always descend.
+				// Above the manifest level, so always descend.
 				return nil
 			case level == s.MaxDepth:
 				// One level deeper than a flat project, e.g.
@@ -845,7 +808,7 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 				}
 				return filepath.SkipDir
 			default:
-				// Deeper than one grouping level — stop.
+				// Deeper than one grouping level, so stop.
 				return filepath.SkipDir
 			}
 		}
@@ -876,20 +839,17 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 	return manifests, err
 }
 
-// isGroupingDir reports whether dir collects sibling projects rather than being
-// a project itself — i.e. it has no package.json directly inside it. Grouping
-// directories (e.g. ~/Sites/client-work holding many repos) are traversed one
-// level deeper than the normal scan depth so the repos inside them are found.
+// isGroupingDir reports whether dir collects projects without being one itself,
+// meaning it has no package.json. Folders like ~/Sites/client-work are searched
+// one level deeper than usual to find the repos inside them.
 func isGroupingDir(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, "package.json"))
 	return os.IsNotExist(err)
 }
 
-// groupDirFor returns the name of the grouping folder a project lives in — a
-// directory under the scan root that collects sibling repos but is not itself a
-// project (e.g. "client-work" for ~/Sites/client-work/web). It
-// returns "" for flat projects directly under the root and for workspace
-// members of a top-level monorepo (which is one project, not a folder of repos).
+// groupDirFor returns the name of the grouping folder a project lives in, e.g.
+// "client-work" for ~/Sites/client-work/web. It returns "" for projects directly
+// under the root and for workspace members of a top-level monorepo.
 //
 // The anchor is the monorepo root when the project is a workspace member, so a
 // grouped monorepo's packages report the same group as the monorepo itself.
@@ -904,7 +864,7 @@ func groupDirFor(scanRoot, projectDir, monorepoRoot string) string {
 	}
 	segments := strings.Split(rel, string(filepath.Separator))
 	if len(segments) < 2 {
-		return "" // directly under the root — not grouped
+		return "" // directly under the root, so not grouped
 	}
 	if isGroupingDir(filepath.Join(scanRoot, segments[0])) {
 		return segments[0]
@@ -967,7 +927,6 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 	if !ok || resolvedManifest != manifestPath {
 		return nil, fmt.Errorf("manifest is no longer a regular file inside the scan root")
 	}
-	// os.ReadFile reads an entire file into memory (like fs.readFileSync in Node)
 	data, err := s.readFile(manifestPath)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", manifestPath, err)
@@ -976,7 +935,6 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 		return nil, err
 	}
 
-	// Unmarshal is Go's JSON.parse(). It reads JSON bytes into a struct.
 	var pkg packageJSON
 	if err := json.Unmarshal(data, &pkg); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", manifestPath, err)
@@ -1276,11 +1234,10 @@ func buildProjectName(projectDir, monorepoRoot string) string {
 // detectPackageManager determines which package manager owns a project.
 //
 // Precedence:
-//  1. The Corepack `"packageManager"` field in package.json — when present
-//     it's the canonical, authoritative declaration ("bun@1.3.4", "pnpm@9.0.0",
-//     etc.) and survives lockfile renames or missing lockfiles.
-//  2. Lockfile presence, in specificity order. Note that Bun is checked via
-//     both `bun.lock` (1.2+ text format) and `bun.lockb` (pre-1.2 binary).
+//  1. The Corepack `"packageManager"` field in package.json, e.g. "bun@1.3.4".
+//     It works without a lockfile and after a lockfile is renamed.
+//  2. The lockfile. Bun has two: `bun.lock` (text, 1.2 and later) and
+//     `bun.lockb` (binary, before 1.2).
 //
 // Falls back to npm when nothing matches.
 func detectPackageManager(projectDir string) PackageManager {
@@ -1291,7 +1248,7 @@ func detectPackageManagerWithReader(projectDir string, readFile func(string) ([]
 	if pm, ok := packageManagerFromManifestWithReader(projectDir, readFile); ok {
 		return pm
 	}
-	// Check in priority order — bun and pnpm first since they're more specific
+	// bun and pnpm first, since they're more specific
 	lockFiles := []struct {
 		file string
 		pm   PackageManager
@@ -1304,7 +1261,6 @@ func detectPackageManagerWithReader(projectDir string, readFile func(string) ([]
 	}
 
 	for _, lf := range lockFiles {
-		// os.Stat checks if a file exists (like fs.existsSync in Node)
 		if _, err := os.Stat(filepath.Join(projectDir, lf.file)); err == nil {
 			return lf.pm
 		}
@@ -1315,8 +1271,8 @@ func detectPackageManagerWithReader(projectDir string, readFile func(string) ([]
 
 // packageManagerFromManifest reads package.json's Corepack "packageManager"
 // field. The spec format is "name@version[+sha]"; we only care about the name.
-// Returns (_, false) when the manifest is missing, unreadable, or the field
-// is empty/unrecognized — callers fall back to lockfile detection in that case.
+// Returns (_, false) when the manifest is missing or unreadable, or the field is
+// empty or unrecognized. Callers then fall back to the lockfile.
 func packageManagerFromManifest(projectDir string) (PackageManager, bool) {
 	return packageManagerFromManifestWithReader(projectDir, os.ReadFile)
 }
@@ -1351,11 +1307,8 @@ func packageManagerFromManifestWithReader(projectDir string, readFile func(strin
 	return 0, false
 }
 
-// cleanVersion strips semver range prefixes (^, ~, >=, etc.) to get
-// the base version number. For example: "^15.2.0" → "15.2.0"
-//
-// This is a simplified version — it handles the most common cases.
-// Workspace references and URLs are returned as-is.
+// cleanVersion strips range prefixes (^, ~, >=, etc.), so "^15.2.0" becomes
+// "15.2.0". Workspace references and URLs are returned as they are.
 func cleanVersion(version string) string {
 	if _, aliasRange, ok := parseNpmAlias(version); ok {
 		version = aliasRange

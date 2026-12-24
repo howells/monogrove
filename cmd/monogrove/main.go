@@ -1,10 +1,5 @@
-// main.go is the entry point for the Monogrove CLI.
-//
-// In Go, the `main` package + `main` function is what gets executed when
-// you run the binary — like the "start" script in package.json.
-//
-// This file handles CLI argument parsing and decides whether to run the
-// interactive TUI or a non-interactive subcommand.
+// Command monogrove finds outdated and vulnerable npm packages across
+// JavaScript projects. With no arguments it opens the terminal app.
 package main
 
 import (
@@ -35,12 +30,9 @@ import (
 	"github.com/howells/monogrove/internal/updater"
 )
 
-// version is set at build time via ldflags.
-// When we build the binary, we can inject this with:
+// version is set at build time:
 //
 //	go build -ldflags "-X main.version=1.0.0"
-//
-// If not set, it defaults to "dev".
 var version = "dev"
 
 func exitOnArgError(err error, opts outputOptions) {
@@ -58,23 +50,16 @@ func exitWithError(message string, opts outputOptions) {
 	os.Exit(1)
 }
 
-// resolveRootDir scans args for a `--root <path>` or `--root=<path>` flag,
-// strips it out, and returns the resolved absolute root path along with the
-// remaining args.
+// resolveRootDir removes a `--root <path>` or `--root=<path>` flag from args and
+// returns the projects folder with the remaining args. The folder comes from the
+// first of these that has a value:
 //
-// Resolution order, highest priority first:
+//  1. `--root`
+//  2. the `MONOGROVE_ROOT` environment variable
+//  3. the saved setting in `~/.config/monogrove/config.json`
 //
-//  1. `--root <path>` (or `--root=<path>`) on the command line
-//  2. `MONOGROVE_ROOT` environment variable
-//  3. `~/.config/monogrove/config.json` (the user's saved choice)
-//  4. (none — empty string returned, caller runs first-run setup)
-//
-// A leading `~` is expanded to the user's home directory. The path is then
-// made absolute so downstream consumers (scanner, registry cache, etc.) all
-// see the same canonical form.
-//
-// An empty rootDir return is the signal to the caller that no source had
-// a value — first-run setup is needed before any subcommand can run.
+// A leading `~` is expanded and the path is made absolute. An empty rootDir
+// means none was set, so the caller must run first-run setup.
 func resolveRootDir(args []string) (string, []string, error) {
 	raw := ""
 
@@ -127,8 +112,7 @@ func resolveRootDir(args []string) (string, []string, error) {
 }
 
 // expandHome replaces a leading `~` or `~/` with the user's home directory.
-// `~user` (other-user expansion) is not supported — uncommon in practice and
-// avoids pulling in os/user just for this.
+// `~user` is not supported.
 func expandHome(p string) (string, error) {
 	if p == "" || p[0] != '~' {
 		return p, nil
@@ -156,17 +140,15 @@ func main() {
 		return
 	}
 
-	// Pull --root out of argv first so subcommands don't have to know about it.
-	// Resolution order: --root flag > MONOGROVE_ROOT env > saved setting.
+	// Remove --root first so subcommands don't have to know about it.
 	rootDir, args, err := resolveRootDir(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
-	// `monogrove config ...` — read/write the saved config without
-	// requiring a configured root. Run this BEFORE the first-run prompt
-	// so users can pre-seed the config from a script.
+	// `monogrove config` works before a projects folder is set, so a script
+	// can set one ahead of first-run setup.
 	if len(args) > 0 && args[0] == "config" {
 		runConfigCommand(args[1:])
 		return
@@ -198,11 +180,8 @@ func main() {
 		}
 	}
 
-	// No root anywhere — run first-run setup. Subcommands that produce
-	// machine-readable output (--json) need a real root before they can
-	// scan, so this can't be skipped in non-interactive contexts; we
-	// detect that case and emit a clear error instead of trying to draw
-	// a TUI to a piped stderr.
+	// Nobody can answer the setup screen when output is JSON or piped, so those
+	// cases get an error.
 	if rootDir == "" {
 		opts, _, _ := parseOutputOptions(args)
 		if opts.json || opts.ndjson || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -216,7 +195,7 @@ func main() {
 		rootDir = picked
 	}
 
-	// No arguments — run the interactive TUI
+	// No arguments: run the terminal app.
 	if len(args) == 0 {
 		runTUI(rootDir)
 		return
@@ -311,17 +290,15 @@ func main() {
 		}
 		runInternal(rootDir, opts)
 	default:
-		// schema/version/help are handled before first-run; if we got
-		// here with one of those, something's gone wrong with the
-		// dispatch above. Otherwise, unknown command.
+		// schema, version and help are handled above, before first-run setup.
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", args[0])
 		printHelp()
 		os.Exit(1)
 	}
 }
 
-// isDesktopServeInvocation recognizes the private native-app transport. It is
-// intentionally exact so this mode cannot be combined with public CLI flags.
+// isDesktopServeInvocation recognizes the Mac app's private transport. The
+// match is exact, so this mode can't be combined with public CLI flags.
 func isDesktopServeInvocation(args []string) bool {
 	return len(args) == 2 && args[0] == "desktop-serve" && args[1] == "--stdio"
 }
@@ -353,8 +330,7 @@ func isTerminal(f *os.File) bool {
 //	path              prints the on-disk config file path
 //	show              prints the full config as JSON
 //
-// Kept deliberately small — power users can also edit the JSON file
-// directly. The `path` subcommand is what they need to find it.
+// Users can also edit the JSON file directly, which is why `path` exists.
 func runConfigCommand(args []string) {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: monogrove config <get-root|set-root|path|show> [args...]")
@@ -368,7 +344,7 @@ func runConfigCommand(args []string) {
 			os.Exit(1)
 		}
 		if cfg == nil {
-			return // empty output, exit 0 — easy to test in scripts
+			return // print nothing, exit 0
 		}
 		fmt.Println(cfg.RootPath)
 	case "set-root":
@@ -427,11 +403,9 @@ func runConfigCommand(args []string) {
 	}
 }
 
-// runTUI starts the interactive terminal UI. Loops if the user presses
-// `r` mid-session to change the workspace root: the TUI quits, we run
-// the first-run picker, save the new root, and re-enter with a fresh
-// TUI scoped to it. This avoids the complexity of in-place re-scoping
-// (resetting scanner, registry cache, advisories, filters, cursors).
+// runTUI runs the terminal app. Pressing `r` quits it, shows the folder picker
+// and starts a new one for the chosen folder. Restarting avoids resetting the
+// scanner, registry cache, advisories, filters and cursors by hand.
 func runTUI(rootDir string) {
 	// Resolve Lipgloss's renderer after the terminal process owns its final PTY.
 	// This preserves NO_COLOR while preventing capable terminals such as
@@ -441,8 +415,8 @@ func runTUI(rootDir string) {
 	for {
 		p := tea.NewProgram(
 			tui.NewModel(rootDir),
-			tea.WithAltScreen(),       // Full-screen mode
-			tea.WithMouseCellMotion(), // Enable mouse support
+			tea.WithAltScreen(),
+			tea.WithMouseCellMotion(),
 		)
 
 		final, err := p.Run()
@@ -451,18 +425,17 @@ func runTUI(rootDir string) {
 			os.Exit(1)
 		}
 
-		// Bubbletea returns the final model as a tea.Model interface;
-		// type-assert to read TUI-specific state (the change-root flag).
+		// Run returns the final model, which says whether the user asked for
+		// another folder.
 		fm, ok := final.(tui.Model)
 		if !ok || !fm.RequestRootChange {
 			return
 		}
 
-		// User asked to change root. Run the picker (which also
-		// persists to config), then loop with the new path.
+		// The picker also saves the new folder.
 		picked, err := firstrun.Run()
 		if err != nil {
-			// User cancelled the picker — exit gracefully.
+			// User cancelled the picker.
 			if err == firstrun.ErrQuit {
 				return
 			}
@@ -862,9 +835,9 @@ func scanAndFetch(rootDir string, quiet bool) *groveapp.LoadResult {
 }
 
 // writeLoadDiagnostics keeps failures and intentional privacy skips distinct.
-// In particular, a configured npm token means package names may be private;
-// those names are deliberately not sent to OSV and must not be described as a
-// failed request. Reasons are aggregated so stderr never reveals package names.
+// A configured npm token means package names may be private, so those names are
+// never sent to OSV and must not be reported as failed requests. Reasons are
+// counted so stderr never shows package names.
 func writeLoadDiagnostics(output io.Writer, result *groveapp.LoadResult) {
 	if len(result.RegistryErrors) > 0 {
 		packageLabel := "packages"
@@ -919,9 +892,9 @@ func writeLoadDiagnostics(output io.Writer, result *groveapp.LoadResult) {
 	)
 }
 
-// safeAdvisorySkipReason maps only registry-owned sentinel errors to user
-// facing text. Treating an arbitrary error string as safe could accidentally
-// place a package name or registry URL on stderr after a future refactor.
+// safeAdvisorySkipReason passes on only the registry package's own errors. Any
+// other error could contain a package name or registry URL, so it gets a general
+// message instead.
 func safeAdvisorySkipReason(err error) string {
 	switch {
 	case errors.Is(err, registry.ErrAdvisoryInvalidPackage):

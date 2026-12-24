@@ -3,22 +3,14 @@ import Link from "next/link";
 import { SOURCE_URL } from "../_lib/links";
 
 /**
- * SiteFooter — the shared footer row, rendered by SitePageShell on every route.
- *
- * The `footer` element only maps to the contentinfo landmark while it is a
- * top-level region, so SitePageShell keeps it a sibling of `main` rather than
- * nesting it inside. The inner `nav` carries an explicit name because a page
- * may hold more than one navigation landmark.
- *
- * Internal routes use next/link for client-side navigation; the GitHub
- * link is external, so it stays a plain anchor.
+ * The footer on every page, rendered by SitePageShell. The `nav` is named
+ * because a page may have more than one navigation landmark.
  */
 
 const footerLinkClass = "d1-link inline-flex min-h-11 items-center";
 const footerLinkStyle = { color: "var(--teal-deep)" };
 
-// Rendered server-side; hoisted out of JSX so the timestamp is read at
-// render time rather than reached from the tree.
+// Read once when the module loads, so a static page shows the year it was built.
 const currentYear = new Date().getFullYear();
 
 export const SiteFooter = () => (

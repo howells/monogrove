@@ -37,8 +37,7 @@ final class WorkspaceState {
     var bootstrap: BootstrapResponse?
 }
 
-/// Ephemeral user choices. This is comparable to a focused slice of a frontend
-/// store rather than a second copy of the workspace domain model.
+/// The user's current choices, kept apart from the workspace data.
 @MainActor
 @Observable
 final class SelectionState {

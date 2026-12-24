@@ -1,10 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// The workspace composition root.
-///
-/// Keep this view structural, like a React layout component. Feature rendering
-/// belongs in the focused sidebar, detail, target, inspector, and banner files.
+/// Lays out the workspace. The sidebar, detail, targets, inspector and banners each
+/// have their own file, so keep feature code out of this one.
 struct WorkspaceView: View {
     @Environment(MonogroveTheme.self) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

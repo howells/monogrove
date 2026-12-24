@@ -2,21 +2,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Reader for public/appcast.xml — the single source of release data.
+ * Reads release data from public/appcast.xml, on the server only. The in-app
+ * updater and Homebrew's livecheck read the same file, so /changelog can't
+ * drift from them.
  *
- * The same file feeds the app's in-app updater and Homebrew's livecheck, so
- * /changelog reads it rather than keeping a second, drift-prone copy of the
- * release notes. It is parsed at build/server render, never in the browser.
+ * Node has no DOMParser, and the feed is ours and has one known shape, so a
+ * small reader is enough. Every required field is checked, and a malformed
+ * feed fails the build.
  *
- * Why a hand-rolled reader: Node has no DOMParser and the site takes no new
- * dependencies for this. The feed is repository-controlled and machine-
- * generated, so a narrow reader over its known shape is adequate — and every
- * required field is validated, so a malformed feed fails the build loudly
- * instead of rendering a page with holes in it.
- *
- * Everything returned is plain text. The limited inline markup the feed uses
- * (<strong>, <code>, <em>) is normalized away rather than passed through, so
- * the page never needs dangerouslySetInnerHTML.
+ * Everything returned is plain text. The feed's inline markup (<strong>, <code>,
+ * <em>) is stripped, so the page never needs dangerouslySetInnerHTML.
  */
 
 export interface ReleaseNoteSection {
@@ -43,10 +38,9 @@ export interface Release {
 
 const APPCAST_PATH = path.join(process.cwd(), "public", "appcast.xml");
 
-// The feed carries a long explanatory comment that itself mentions <item> and
-// <channel>, so comments are removed before anything is matched. HTML comments
-// inside a CDATA description would be dropped too, which is harmless — the
-// description is flattened to plain text regardless.
+// A comment in the feed mentions <item> and <channel>, so comments are removed
+// before anything is matched. That also drops comments inside a CDATA
+// description, which is flattened to plain text anyway.
 const COMMENT_RE = /<!--[\s\S]*?-->/gu;
 const ITEM_RE = /<item>(?<body>[\s\S]*?)<\/item>/gu;
 
@@ -103,10 +97,8 @@ const decodeEntities = (text: string): string =>
   });
 
 /**
- * Flatten the feed's inline markup to plain text.
- *
- * Tags are stripped before entities are decoded — decoding first could
- * produce real angle brackets that the tag pass has already gone past.
+ * Flattens the feed's inline markup to plain text. Tags are stripped before
+ * entities are decoded, because decoding first could produce new angle brackets.
  */
 const toPlainText = (html: string): string =>
   decodeEntities(html.replaceAll(BREAK_RE, " ").replaceAll(TAG_RE, ""))

@@ -1,8 +1,5 @@
 // Package analyzer compares installed dependency versions against the latest
 // available versions and classifies how urgently each needs updating.
-//
-// This is the "brain" of Monogrove — it takes raw scan data + registry data
-// and produces the enriched, severity-classified results that the TUI displays.
 package analyzer
 
 import (
@@ -17,7 +14,6 @@ import (
 )
 
 // PackageSpread shows how a single package is used across all projects.
-// This powers the "Package Spread View" in the TUI.
 type DependencyCheck struct {
 	Project          string        `json:"project"`
 	Version          string        `json:"version"`
@@ -64,25 +60,19 @@ type OverallStats struct {
 	ScanTimeMs    int64
 }
 
-// Analyze takes scan results and registry data, then enriches each dependency
-// with its severity classification. It modifies the projects in-place.
+// Analyze sets the severity of each dependency in result, from its version drift
+// and its known advisories.
 //
-// advisoryData is optional — pass nil to skip CVE checks. When provided, any
-// dependency whose lockfile-backed installed version falls within a HIGH or CRITICAL
-// advisory's affected range is escalated to Critical severity, and the
-// matching advisory IDs are recorded on the dep.
-//
-// "In-place" means we modify the existing Project structs rather than
-// returning new ones.
+// advisoryData may be nil, which skips the security check. Otherwise a
+// dependency whose lockfile version is in the affected range of a HIGH or
+// CRITICAL advisory becomes Critical, and the matching advisory IDs are recorded
+// on it.
 func Analyze(
 	result *scanner.ScanResult,
 	registryData map[string]*registry.PackageInfo,
 	advisoryData map[string][]advisory.Advisory,
 ) {
 	for i := range result.Projects {
-		// We use `range` with the index and modify via &result.Projects[i]
-		// to avoid working on a copy. In Go, `for _, project := range` gives
-		// you a COPY of each element, so modifications wouldn't stick!
 		project := &result.Projects[i]
 
 		for j := range project.Dependencies {
@@ -104,12 +94,10 @@ func Analyze(
 				dep.Severity = classifySeverity(dep.Current, dep.Latest)
 				dep.Drift = dep.Severity
 			}
-			// If not in registry (private package, etc.), severity stays
-			// at its zero value (Current); we still check advisories below.
+			// Packages missing from the registry data keep an Unknown severity.
 
-			// Check for known security advisories that affect this version.
-			// Strategy B: HIGH or CRITICAL escalates to scanner.Critical.
-			// MODERATE/LOW are recorded but don't change severity.
+			// HIGH and CRITICAL advisories raise the severity to Critical. MODERATE
+			// and LOW ones are recorded without changing it.
 			if advisoryData != nil && dep.Source == scanner.VersionSourceLockfile {
 				for _, a := range advisoryData[registryName] {
 					if !a.Affects(dep.Current) {
@@ -161,25 +149,18 @@ func ComputeStats(result *scanner.ScanResult) OverallStats {
 // BuildPackageSpreads creates the package-centric view of all dependencies.
 // It groups by package name and shows the version distribution.
 //
-// Severity is taken from dep.Severity (set by Analyze, which already accounts
-// for CVE escalation) rather than recomputed from version drift alone. This
-// ensures a package on a CRITICAL-vulnerable version shows red even when its
-// version drift would only register as patch/minor — the CVE wins.
+// Severity comes from dep.Severity, which Analyze has already raised for
+// advisories. A package on a vulnerable version therefore shows as critical even
+// when it is only a patch behind.
 func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
-	// Step 1: Collect all usages of each package.
-	// map[string]map[string][]string means:
-	//   package name → version → list of project names
-	//
-	// In TypeScript: Record<string, Record<string, string[]>>
+	// Package name → version → project names.
 	usageMap := make(map[string]map[string][]string)
 	checks := make(map[string][]DependencyCheck)
 	registryNames := make(map[string]string)
 
-	// Track the worst severity seen per (package, version) pair. We want the
-	// max because dep.Severity has already been CVE-escalated for some
-	// projects but not others (e.g. one project on the vulnerable version,
-	// another on the same version but with a different scoping). The max
-	// reflects the safety floor.
+	// The worst severity per (package, version). Two projects on the same version
+	// can differ, because only versions read from a lockfile are checked against
+	// advisories.
 	severityMap := make(map[string]map[string]scanner.UpdateSeverity)
 	sourceMap := make(map[string]map[string]scanner.VersionSource)
 
@@ -225,7 +206,6 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 		}
 	}
 
-	// Step 2: Build the PackageSpread structs
 	var spreads []PackageSpread
 
 	for pkgName, versions := range usageMap {
@@ -235,10 +215,8 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 		worstSeverity := scanner.Unknown
 
 		for version, projects := range versions {
-			// Prefer the analyzer-set severity (CVE-aware) when available;
-			// fall back to version-drift classification for packages that
-			// weren't in the registry data (private packages etc.) and so
-			// never had a Severity assigned.
+			// Use the severity Analyze set. Without it the value is Current, so
+			// work it out from the versions.
 			severity := severityMap[pkgName][version]
 			if severity == scanner.Current {
 				severity = classifySeverity(version, latest)
@@ -256,7 +234,7 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 			totalProjects += len(projects)
 		}
 
-		// Sort versions: latest first, then descending
+		// Newest version first
 		sort.Slice(versionUsages, func(i, j int) bool {
 			return compareVersions(versionUsages[i].Version, versionUsages[j].Version) > 0
 		})
@@ -292,8 +270,7 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 }
 
 // classifySeverity compares two version strings and returns how significant
-// the version drift is. Security advisory severity should be handled as a
-// separate signal; being old is not the same as being vulnerable.
+// the version drift is. Advisories are handled separately, in Analyze.
 func classifySeverity(current, latest string) scanner.UpdateSeverity {
 	if latest == "" || current == "" {
 		return scanner.Current
@@ -317,12 +294,12 @@ func classifySeverity(current, latest string) scanner.UpdateSeverity {
 	cMajorMinor := majorMinor(current)
 	lMajorMinor := majorMinor(latest)
 
-	// Same major — compare minor
+	// Same major: compare minor
 	if semver.Compare(lMajorMinor, cMajorMinor) > 0 {
 		return scanner.Minor
 	}
 
-	// Same major.minor — compare patch
+	// Same major.minor: compare patch
 	if semver.Compare(latest, current) > 0 {
 		return scanner.Patch
 	}

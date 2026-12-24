@@ -2,23 +2,14 @@ package updater
 
 import "fmt"
 
-// installHint is a per-package-manager install instruction shown when the
-// binary isn't found on $PATH. Two pieces: a short install command (or empty
-// if there isn't a clean one-liner) and a homepage URL with the canonical
-// instructions.
-//
-// We keep both because:
-//   - The command is what most users want to copy-paste.
-//   - The URL is the source of truth if the command above changes upstream
-//     or the user is on a platform where it doesn't apply (e.g. Windows).
+// installHint says how to install a package manager that isn't on $PATH. The URL
+// covers machines where the command doesn't apply.
 type installHint struct {
 	command string // empty if no canonical one-liner
 	url     string
 }
 
-// pmCorepack is the standard hint for package managers that ship via
-// corepack alongside Node. Used as a fallback when Node is the realistic
-// prerequisite already in place.
+// pmHints has the install hint for each supported package manager.
 var pmHints = map[string]installHint{
 	"npm": {
 		command: "",
@@ -38,9 +29,8 @@ var pmHints = map[string]installHint{
 	},
 }
 
-// MissingPackageManagerError formats a friendly error for the UI when
-// exec.LookPath fails for a package-manager binary. Falls back to a generic
-// message for any unknown PM so future additions don't crash silently.
+// MissingPackageManagerError explains how to install a package manager that
+// exec.LookPath can't find. An unknown one gets a general message.
 func MissingPackageManagerError(name string) string {
 	hint, known := pmHints[name]
 	if !known {

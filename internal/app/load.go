@@ -20,12 +20,10 @@ import (
 // a filter narrowed the analyzed subset. This lets the GUI populate its
 // project picker without doing a second scan.
 //
-// AdvisoryData maps each queried package name to the list of GHSA/CVE
-// advisories affecting it. An empty slice means the lookup succeeded with no
-// known vulnerabilities. AdvisoryErrors records failed OSV requests;
-// AdvisorySkips records package names deliberately withheld for registry
-// privacy. Keeping those cases separate prevents a safety decision from being
-// presented as a network failure.
+// AdvisoryData maps each queried package name to its GHSA/CVE advisories. An
+// empty slice means the lookup found none. AdvisoryErrors records failed OSV
+// requests, and AdvisorySkips the names kept back because they may be private.
+// They are separate so that a privacy skip is never shown as a network failure.
 type LoadResult struct {
 	Releases       []registry.Release
 	Coverage       []scanner.GraphCoverage
@@ -45,12 +43,9 @@ type LoadResult struct {
 // Load scans projects, optionally filters to a project subset, fetches
 // registry metadata for the surviving deps, and analyzes dependency drift.
 //
-// projectFilter is the list of project names to include. An empty / nil
-// filter loads everything (default behavior).
+// projectFilter lists the project names to include. Empty or nil includes all.
 //
-// adv may be nil — in that case advisory fetching is skipped and severity
-// is computed from version drift only. When provided, advisory fetches run
-// concurrently with registry fetches and feed into the analyzer.
+// adv may be nil, which skips advisories and leaves severity to version drift.
 func Load(
 	ctx context.Context,
 	rootDir string,
@@ -110,10 +105,8 @@ func Load(
 		}
 	}
 
-	// Fan out: registry + advisory fetches in parallel. Both target the
-	// same package list. We surface registry progress to progressFn (since
-	// it's the user-visible "fetching" indicator) and let advisory data
-	// arrive silently in the background.
+	// Fetch registry and advisory data at the same time. Only the registry
+	// fetch reports progress.
 	var (
 		fetchResult *registry.FetchManyResult
 		advResult   *advisory.FetchManyResult
@@ -141,7 +134,7 @@ func Load(
 	if regErr != nil {
 		return nil, regErr
 	}
-	// advErr is non-fatal — if OSV is down, we still have version drift severity
+	// advErr isn't fatal: with OSV down, severity still comes from version drift.
 
 	var advData map[string][]advisory.Advisory
 	var advErrors map[string]error

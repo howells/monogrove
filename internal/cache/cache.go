@@ -129,7 +129,7 @@ func (s *Store) saveLocked() error {
 	return nil
 }
 
-// GetAny retains last successful evidence when a refresh fails.
+// GetAny returns an entry even when it has expired, for use after a failed refresh.
 func (s *Store) GetAny(name string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

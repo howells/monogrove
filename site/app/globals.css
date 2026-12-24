@@ -73,8 +73,8 @@
     color-scheme: dark;
   }
 
-  /* Six text styles, and only six. Anything on the page is one of these;
-     emphasis comes from colour and weight, never a fresh size.
+  /* Every piece of text on the page uses one of these six styles. Emphasis
+     comes from colour and weight, never a fresh size.
 
      display — the headline. One per page.
      lead    — the standfirst under it. One per page.

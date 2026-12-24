@@ -1,15 +1,8 @@
-// Package config persists user-configurable Monogrove settings to disk.
+// Package config saves Monogrove's settings to disk.
 //
-// One config file is shared by both the desktop app and the CLI/TUI so
-// that "the workspace root I picked" agrees across tools. The file lives
-// at the standard XDG location ($XDG_CONFIG_HOME/monogrove/config.json,
-// falling back to ~/.config/monogrove/config.json), which works fine on
-// macOS too — modern macOS conventions don't object to ~/.config, and the
-// native app and CLI deliberately share this location.
-//
-// Versioning: the on-disk schema carries a `version` field. Today only
-// v1 exists; future schema changes either bump the version + add a
-// migration path here, or treat unknown versions as a fresh config.
+// The Mac app, terminal app and command line share one file, so they agree on
+// the projects folder. It lives at $XDG_CONFIG_HOME/monogrove/config.json, or
+// ~/.config/monogrove/config.json when that variable isn't set.
 package config
 
 import (
@@ -24,8 +17,8 @@ import (
 // shape of Config changes incompatibly and add a migration in Load.
 const SchemaVersion = 1
 
-// Config is the user-facing settings document. Keep the JSON tags stable
-// — they're a public contract once shipped.
+// Config is the settings file. Released versions of Monogrove read these JSON
+// tags, so keep them stable.
 type Config struct {
 	Version  int    `json:"version"`
 	RootPath string `json:"rootPath,omitempty"`
@@ -45,9 +38,8 @@ func Path() (string, error) {
 	return filepath.Join(home, ".config", "monogrove", "config.json"), nil
 }
 
-// Load reads the config file. Returns (nil, nil) when the file does not
-// exist — that's the signal to the caller that first-run setup is
-// needed. Other read or parse errors propagate.
+// Load reads the config file. It returns (nil, nil) when the file does not
+// exist, which tells the caller to run first-run setup.
 func Load() (*Config, error) {
 	p, err := Path()
 	if err != nil {
@@ -92,15 +84,12 @@ func Save(cfg *Config) error {
 	return nil
 }
 
-// SuggestRoots returns common project-root paths that actually exist on
-// the user's machine. Used by both the TUI first-run picker and the
-// Mac app welcome screen so the suggestion list matches across surfaces.
+// SuggestRoots returns the common project folders that exist on this machine,
+// preferred ones first. The terminal app's setup screen and the Mac app's
+// welcome screen both offer them.
 //
-// Order matters — earlier entries are preferred conventions. We do NOT
-// include $HOME by default in the suggestion list; offering "your entire
-// home directory" as a one-keystroke choice has bitten too many users
-// (slow scan, indexes Library, hits Spotlight). Callers that want it
-// can append home themselves.
+// $HOME is left out on purpose: scanning all of it is slow and takes in Library.
+// Callers that want it can append it.
 func SuggestRoots() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {

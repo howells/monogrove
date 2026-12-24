@@ -1,18 +1,9 @@
-// Package appcast checks for new versions of Monogrove via a Sparkle-format
-// appcast.xml feed. It parses the standard Sparkle namespaces so the feed
-// stays compatible if we ever switch to Sparkle.framework proper.
+// Package appcast checks for new versions of Monogrove in a Sparkle-format
+// appcast.xml feed.
 //
-// The flow:
-//
-//  1. App fetches https://monogrove.com/appcast.xml on launch (and periodically).
-//  2. We pick the newest <item> whose minimumSystemVersion <= current macOS
-//     and whose version > current app version.
-//  3. If found, surface UpdateInfo to the UI layer. The UI shows a banner;
-//     clicking "Update" opens the DMG, the user drags to Applications.
-//
-// We deliberately keep the *download and install* logic out of this package —
-// the UI layer drives that, since it needs to coordinate with the native app
-// (showing progress, confirmations) and quitting the app.
+// Check picks the newest release that is later than the running version and
+// supports this macOS. The Mac app shows it and opens the download. Nothing is
+// downloaded or installed here.
 package appcast
 
 import (
@@ -81,25 +72,19 @@ func sameOriginHTTPSRedirects(feedURL string) func(*http.Request, []*http.Reques
 // WithInstallSource records how the running app was installed (e.g. "brew",
 // "dmg", "dev"). When set, Check() appends `?source=<value>&v=<version>` to
 // the feed URL so server access logs can be aggregated into install-method
-// breakdowns. Empty value (the default) sends no extra params.
+// breakdowns. An empty value (the default) sends nothing extra.
 //
-// The intent is anonymous, aggregate-only telemetry: no IPs are stored, no
-// per-install identifiers exist. The same param appears on every fetch from
-// every user with the same install method, so individual installs aren't
-// identifiable in the feed traffic.
+// The values are the same for everyone with that version and install method. No
+// per-install identifier is sent.
 func (c *Client) WithInstallSource(source string) *Client {
 	c.installSource = source
 	return c
 }
 
-// Check fetches the appcast and returns the newest entry available, or nil
-// if no update is available. currentVersion is the running app's version
-// string (e.g. "0.1.0"). currentOS is the running macOS version (e.g.
-// "14.6.0") — pass empty to skip OS-floor checks.
-//
-// Returns nil error + nil UpdateInfo when there's no newer version, which is
-// the common case. Errors are reserved for actual failures (network down,
-// malformed feed, etc.).
+// Check fetches the appcast and returns the newest version available, or nil
+// with no error when there is nothing newer. currentVersion is the running app's
+// version (e.g. "0.1.0"). currentOS is the running macOS version (e.g.
+// "14.6.0"); pass an empty string to skip the minimum-macOS check.
 func (c *Client) Check(ctx context.Context, currentVersion, currentOS string) (*UpdateInfo, error) {
 	feed, err := c.fetch(ctx, c.feedURLWithTelemetry(currentVersion))
 	if err != nil {

@@ -2,8 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-/// Small clock seam that makes the destructive confirmation state machine
-/// deterministic in tests instead of waiting for wall-clock time.
+/// Lets tests run the confirmation countdown without waiting for real time.
 protocol CountdownClock: Sendable {
     func sleep(for duration: Duration) async throws
 }
@@ -14,9 +13,9 @@ struct ContinuousCountdownClock: CountdownClock {
     }
 }
 
-/// Requires two independent conditions before a mutation can start: explicit
-/// acknowledgement and elapsed time. Keeping this rule outside the view means
-/// neither keyboard shortcuts nor future UI changes can bypass it.
+/// An update can start only after the user has ticked the acknowledgement and the
+/// countdown has finished. The rule is kept out of the view so that a keyboard
+/// shortcut can't skip it.
 @MainActor
 @Observable
 final class UpdateConfirmationState {

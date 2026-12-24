@@ -3,9 +3,8 @@ import SwiftUI
 
 @main
 struct MonogroveApp: App {
-    // `@State` owns this observable reference for the lifetime of the window
-    // scene. The coordinator is analogous to a small frontend store: views
-    // observe its state slices and send user actions back to it.
+    // Owned here so it lasts as long as the window scene. Views observe the
+    // coordinator's state and send user actions back to it.
     @State private var coordinator = AppCoordinator()
 
     init() {
@@ -33,8 +32,6 @@ struct MonogroveApp: App {
             RootView(coordinator: coordinator)
                 .ignoresSafeArea(.container, edges: .top)
                 .background(WindowConfigurator())
-                // Environment injection is SwiftUI's equivalent of providing
-                // a React context value to every descendant view.
                 .environment(MonogroveTheme())
                 .task {
 #if DEBUG
@@ -83,11 +80,8 @@ struct MonogroveCommands: Commands {
     }
 }
 
-/// Applies window-level AppKit options that SwiftUI's scene API does not expose.
-///
-/// `NSViewRepresentable` is an adapter between SwiftUI's value-based view tree
-/// and AppKit's persistent, imperative `NSView` objects. The otherwise empty
-/// view gives us access to its containing `NSWindow` after attachment.
+/// Applies window options that SwiftUI's scene API does not expose. The view is
+/// empty; it is only here to reach its `NSWindow` once attached.
 private struct WindowConfigurator: NSViewRepresentable {
     func makeCoordinator() -> WindowButtonAligner {
         WindowButtonAligner()

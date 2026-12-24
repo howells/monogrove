@@ -52,10 +52,8 @@ struct StaticSignatureHelperVerifier: HelperVerifying {
 
     /// Reads the Developer Team ID embedded in a signed executable.
     ///
-    /// This small URL-based seam exists so the unit suite can exercise the
-    /// real Security.framework lookup against Xcode's Apple-signed executable.
-    /// It guards the exact API behavior relied on by release builds without
-    /// weakening the production verification path or inventing a mock result.
+    /// Takes a URL so the unit tests can run the real Security.framework lookup
+    /// against Xcode's Apple-signed executable instead of a mock.
     static func teamIdentifier(at executableURL: URL) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(executableURL as CFURL, [], &code) == errSecSuccess,
@@ -74,14 +72,9 @@ struct StaticSignatureHelperVerifier: HelperVerifying {
 
     private static func teamIdentifier(for code: SecStaticCode) -> String? {
         var information: CFDictionary?
-        // Security.framework's default information dictionary intentionally
-        // omits certificate-backed fields such as `teamid`. This differs from
-        // `codesign -dv`, which made this easy to miss during development: the
-        // bundle and helper could both display the right Team ID in Terminal
-        // while a release build saw `nil` here and rejected the helper.
-        //
-        // Request signing information explicitly so Developer ID releases can
-        // compare the two Team IDs before the helper process is launched.
+        // The default information dictionary leaves out certificate-backed fields
+        // such as `teamid`, although `codesign -dv` prints them. Without this flag
+        // a release build reads `nil` here and rejects its own helper.
         let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
         guard SecCodeCopySigningInformation(code, flags, &information) == errSecSuccess else {
             return nil

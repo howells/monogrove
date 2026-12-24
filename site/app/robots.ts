@@ -1,9 +1,6 @@
 import type { MetadataRoute } from "next";
 
-/**
- * robots.txt — generated at build time. Marketing pages are crawlable;
- * app update feeds and binary downloads are machine-only surfaces.
- */
+/** Pages are crawlable. The update feed and the downloads are for machines. */
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {

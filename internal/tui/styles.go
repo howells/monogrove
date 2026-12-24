@@ -1,13 +1,3 @@
-// Package tui implements the interactive terminal user interface for Monogrove
-// using the Bubbletea framework (Elm architecture for the terminal).
-//
-// Bubbletea works like React but for terminals:
-//   - Model: your state (like React state/useState)
-//   - Update: handles messages/events (like a reducer/event handler)
-//   - View: renders state to a string (like React's render/JSX)
-//
-// Instead of HTML, you return plain strings with ANSI styling.
-// Lipgloss is the styling library — think of it as CSS-in-Go for terminals.
 package tui
 
 import (
@@ -18,7 +8,7 @@ import (
 	"github.com/muesli/termenv"
 )
 
-// Color palette — adaptive role colors for light and dark terminals:
+// Color palette, with a light and a dark value for each role:
 //
 //	accent — selection, active scope, dialog border, histogram
 //	muted  — secondary text, separators, help bar
@@ -36,14 +26,13 @@ var (
 	colorRed    = lipgloss.AdaptiveColor{Light: "#B42D4C", Dark: "#FC6B83"}
 )
 
-// ConfigureColorProfile repairs a subtle boundary between Bubble Tea and
-// Lipgloss. Lipgloss normally detects color support itself, but its package-
-// level renderer can be initialized before a terminal program has attached its
-// final PTY. In that case Ghostty and Kitty can advertise true color and still
-// receive an ASCII-only renderer for the lifetime of the process.
+// ConfigureColorProfile sets Lipgloss's color support from the environment.
+// Lipgloss detects color itself, but its package-level renderer can start before
+// the terminal is attached. Ghostty and Kitty then get no color for the life of
+// the process.
 //
-// We only override that stale detection when the environment gives an
-// unambiguous capability signal. NO_COLOR and CLICOLOR=0 remain authoritative.
+// The detected value is only replaced when the environment is unambiguous.
+// NO_COLOR and CLICOLOR=0 always win.
 func ConfigureColorProfile() {
 	if profile, explicit := colorProfileForEnvironment(os.Getenv); explicit {
 		lipgloss.SetColorProfile(profile)
@@ -71,14 +60,13 @@ func colorProfileForEnvironment(getenv func(string) string) (termenv.Profile, bo
 
 // Styles used throughout the TUI.
 var (
-	// titleStyle prints the "monogrove" mark at the top — bold default fg, no bg.
-	// The terminal's own theme provides the surface. Dropping the colored
-	// background fixes the old "branded blue bar" feel.
+	// titleStyle prints the app name at the top, bold on the terminal's own
+	// background.
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
 			Padding(0, 1)
 
-	// dimStyle is for muted/secondary text. Used everywhere.
+	// dimStyle is for muted/secondary text.
 	dimStyle = lipgloss.NewStyle().
 			Foreground(colorMuted)
 
@@ -91,15 +79,15 @@ var (
 			Foreground(colorAccent).
 			Bold(true)
 
-	// focusedTextStyle adds hierarchy without painting the entire row.
+	// focusedTextStyle marks the focused row without coloring all of it.
 	focusedTextStyle = lipgloss.NewStyle().Bold(true)
 
-	// chipActiveStyle wraps the active scope chip — `[outdated]`.
+	// chipActiveStyle is for the active scope chip, `[outdated]`.
 	chipActiveStyle = lipgloss.NewStyle().
 			Foreground(colorAccent).
 			Bold(true)
 
-	// chipInactiveStyle is dim — `all · internal`.
+	// chipInactiveStyle is for the other chips, `all · internal`.
 	chipInactiveStyle = lipgloss.NewStyle().
 				Foreground(colorMuted)
 
@@ -118,15 +106,15 @@ var (
 			BorderForeground(colorAccent).
 			Padding(1, 2)
 
-	// errorStyle for inline errors. Red, no bold — the dot already shouts.
+	// errorStyle is for inline errors.
 	errorStyle = lipgloss.NewStyle().
 			Foreground(colorRed)
 
-	// successStyle for inline successes. Same restraint.
+	// successStyle is for inline successes.
 	successStyle = lipgloss.NewStyle().
 			Foreground(colorGreen)
 
-	// Severity dot styles paint the dot only — never text.
+	// Severity styles color the dot only, never text.
 	dotGreen = lipgloss.NewStyle().Foreground(colorGreen)
 	dotAmber = lipgloss.NewStyle().Foreground(colorAmber)
 	dotRed   = lipgloss.NewStyle().Foreground(colorRed)
@@ -166,9 +154,8 @@ func SeverityTag(severity string) string {
 	return SeverityDot(severity) + " " + dimStyle.Render(severity)
 }
 
-// BarChart draws a horizontal bar of `width` cells. Bars use accent for the
-// "selected/focused" version and muted for everything else — severity is
-// carried by the dot, not by the bar color.
+// BarChart draws a horizontal bar of `width` cells, in accent for the focused
+// version and muted for the rest. The dot shows the severity, not the bar.
 func BarChart(width int, focused bool) string {
 	if width <= 0 {
 		return ""
@@ -183,9 +170,8 @@ func BarChart(width int, focused bool) string {
 	return dimStyle.Render(bar)
 }
 
-// PulseDot returns the status dot for the title pill. When pulseOn is true and
-// the system is not Ready, it switches between filled and hollow to give the
-// "thinking" feel. Otherwise it returns a solid dot in the right color.
+// PulseDot returns the status dot. While the system is not Ready, pulseOn
+// switches it between filled and hollow. Otherwise it is solid.
 func PulseDot(pulseOn bool, ready bool) string {
 	if ready {
 		return dotGreen.Render("●")

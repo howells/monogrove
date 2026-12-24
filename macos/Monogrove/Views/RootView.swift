@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// Routes the top-level application phase to its presentation.
-///
-/// This is analogous to a React application shell: it owns shared titlebar,
-/// sheet, and alert presentation while feature views own their local layout.
+/// Shows the view for the app's current phase. It also owns the title bar, sheets
+/// and alerts that every phase shares.
 struct RootView: View {
     @Environment(MonogroveTheme.self) private var theme
     let coordinator: AppCoordinator

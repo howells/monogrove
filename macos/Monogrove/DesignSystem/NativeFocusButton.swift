@@ -1,11 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A native button for the two places where Monogrove owns the window focus
-/// contract: entering the destructive confirmation sheet and returning from
-/// it. SwiftUI's `FocusState` intentionally follows the user's keyboard-
-/// navigation preference; AppKit lets these safety-critical controls become
-/// first responder consistently while retaining a genuine `NSButton` role.
+/// A native button for the two moments when Monogrove sets keyboard focus itself:
+/// opening the update confirmation sheet and returning from it. SwiftUI's
+/// `FocusState` follows the user's keyboard-navigation setting, so it can't always
+/// focus a button. AppKit can.
 struct NativeFocusButton: NSViewRepresentable {
     enum Emphasis {
         case standard
@@ -117,10 +116,9 @@ final class FocusableButton: NSButton {
     private func focusIfPossible() {
         guard requestsFocusWhenAttached, let window else { return }
 
-        // AppKit restores the parent's previous responder after a sheet has
-        // fully ended. If we focus during that transition our request is
-        // immediately overwritten, so wait for the semantic lifecycle event
-        // instead of guessing at the animation duration.
+        // AppKit restores the parent's previous responder once a sheet has fully
+        // ended, which would undo a focus request made during the transition.
+        // Wait for the sheet to end instead of guessing how long it takes.
         if window.attachedSheet != nil {
             guard !isObservingSheetEnd else { return }
             isObservingSheetEnd = true

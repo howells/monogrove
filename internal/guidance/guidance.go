@@ -1,12 +1,12 @@
 // Package guidance contains Monogrove's curated editorial notes for dependencies.
 //
-// These are intentionally not security advisories. They are lightweight
-// "worth knowing" notes for packages that are deprecated, effectively retired,
-// replaced by a stable platform API, or commonly swapped for a modern peer.
+// The notes cover packages that are deprecated, retired, replaced by a stable
+// platform API or commonly swapped for a newer alternative. They are not
+// security advisories.
 //
-// Curation is hand-maintained and dated. CurationCreated records when the
-// table first shipped; CurationReviewed records the last fact-check pass.
-// Update CurationReviewed whenever a rule is added, changed, or re-verified.
+// The table is maintained by hand. CurationCreated records when it first
+// shipped, and CurationReviewed the last fact-check. Update CurationReviewed
+// whenever a rule is added, changed or re-verified.
 package guidance
 
 import (

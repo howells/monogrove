@@ -116,12 +116,11 @@ func validateOpenCatalogFile(path string, file *os.File) error {
 // catalog replaced by newValue. catalogName is "" for the default `catalog:`
 // block, or the name of an entry under `catalogs:`.
 //
-// The edit is line-surgical rather than a YAML round-trip: it preserves
-// indentation, the key's quote style, the value's quote style, any inline
-// comment, and the rest of the file (comments, key ordering, other blocks).
-// newValue is the bare replacement version/range (e.g. "^19.2.7"); it inherits
-// whatever quoting the original value used. It errors if the catalog or the
-// package entry cannot be found, so a caller never silently no-ops.
+// The edit changes one line instead of rewriting the YAML, so indentation,
+// quoting, comments, key order and other blocks stay as they were. newValue is
+// the bare replacement version/range (e.g. "^19.2.7") and takes the quoting of
+// the value it replaces. It errors if the catalog or package entry cannot be
+// found.
 func SetCatalogVersion(content []byte, catalogName, pkg, newValue string) ([]byte, error) {
 	// Preserve the file's original trailing-newline state.
 	lines := strings.Split(string(content), "\n")
@@ -164,7 +163,7 @@ func SetCatalogVersion(content []byte, catalogName, pkg, newValue string) ([]byt
 			continue
 		}
 		if !e.hasValue {
-			// A nested mapping header under `catalogs:` — a named catalog.
+			// A nested mapping header under `catalogs:` is a named catalog.
 			inNamed = e.key == catalogName
 			namedIndent = e.indentWidth()
 			continue

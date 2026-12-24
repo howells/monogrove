@@ -405,8 +405,8 @@ private struct UpdateResultView: View {
     }
 }
 
-/// A compact amber band for plan and result context the user must weigh
-/// before running, in the same vocabulary as the lifecycle-script notice.
+/// A compact amber band for anything in the plan or result that the user should
+/// weigh before running it. It matches the lifecycle-script notice.
 private struct InspectorNotice: View {
     @Environment(MonogroveTheme.self) private var theme
 

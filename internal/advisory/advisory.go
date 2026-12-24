@@ -1,15 +1,10 @@
 // Package advisory queries OSV.dev for known security vulnerabilities affecting
-// npm packages. It mirrors the shape of internal/registry: a Client that
-// concurrently fetches per-package data, with a JSON-on-disk cache.
+// npm packages. It is built like internal/registry: a Client that fetches
+// packages concurrently and caches them in a JSON file.
 //
-// We use OSV.dev because:
-//   - Free, no auth required (vs GitHub Advisory API which needs a token)
-//   - Aggregates GHSA, NVD, and other sources
-//   - Stable JSON schema, returns full advisory details per query
-//
-// The /v1/querybatch endpoint exists but only returns vuln IDs — to get
-// affected ranges and severity, we still need /v1/query per package. So we
-// fan out concurrently and rely on the cache to make subsequent loads cheap.
+// OSV.dev is free, needs no token (the GitHub Advisory API does) and combines
+// GHSA, NVD and other sources. Its /v1/querybatch endpoint only returns IDs, so
+// getting affected ranges and severity takes one /v1/query per package.
 package advisory
 
 import (
@@ -37,9 +32,9 @@ const (
 	defaultCacheTTL    = time.Hour
 )
 
-// Severity mirrors GHSA's severity bucketing. We normalize OSV's various
-// severity expressions (database_specific.severity, CVSS scores) into this
-// enum so downstream code only deals with four values.
+// Severity uses GHSA's four levels. OSV states severity in more than one way
+// (database_specific.severity, CVSS scores), and all of them are converted to
+// these.
 type Severity string
 
 const (
@@ -85,9 +80,9 @@ type VersionRange struct {
 	LastAffected string `json:"lastAffected,omitempty"`
 }
 
-// Affects checks whether the advisory names the given version or has it in one
-// of its vulnerable ranges. Returns false for empty / unparseable versions —
-// we'd rather miss a CVE than falsely flag a workspace reference.
+// Affects reports whether the advisory names the given version or has it in one
+// of its vulnerable ranges. Empty and unparseable versions return false: we'd
+// rather miss a CVE than flag a workspace reference.
 func (a *Advisory) Affects(version string) bool {
 	if version == "" {
 		return false
@@ -118,8 +113,8 @@ func (r VersionRange) contains(version string) bool {
 			return false
 		}
 	}
-	// Empty Fixed means open-ended upper bound — vulnerable forever from
-	// the introduced point, or up to a separate last_affected event.
+	// An empty Fixed has no upper bound: vulnerable from the introduced point
+	// on, or up to a separate last_affected event.
 	if r.Fixed != "" {
 		fix := normalizeSemver(r.Fixed)
 		if fix == "" {
@@ -191,8 +186,8 @@ func WithoutCache() Option {
 	return func(c *Client) { c.cache = nil }
 }
 
-// Client is the OSV.dev advisory client. Concurrency-limited per-package
-// fetches with a JSON-on-disk cache keyed by package name.
+// Client fetches advisories from OSV.dev, a limited number of packages at a
+// time, with a JSON file cache keyed by package name.
 type Client struct {
 	httpClient  *http.Client
 	baseURL     string
@@ -200,7 +195,7 @@ type Client struct {
 	concurrency int
 }
 
-// New creates a Client with sensible defaults.
+// New creates a Client with the default limits and cache.
 func New(opts ...Option) *Client {
 	c := &Client{
 		httpClient:  &http.Client{Timeout: defaultTimeout},
@@ -271,7 +266,7 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 						}
 					}
 				} else {
-					// Always populate — empty slice means "we asked, got nothing".
+					// Always set: an empty slice means OSV knows of nothing.
 					if advisories == nil {
 						advisories = []Advisory{}
 					}
@@ -326,7 +321,7 @@ func (c *Client) fetchOneCached(ctx context.Context, packageName string, writeCa
 			if err := json.Unmarshal(entry.Advisories, &advisories); err == nil {
 				return advisories, nil
 			}
-			// Cache parse failed — fall through and re-fetch.
+			// The cached entry couldn't be parsed, so fetch it again.
 		}
 	}
 
@@ -376,7 +371,7 @@ func (c *Client) fetchOneCached(ctx context.Context, packageName string, writeCa
 	return advisories, nil
 }
 
-// --- OSV API shapes (only what we need) ---
+// The parts of OSV's response used here.
 
 type osvQueryResponse struct {
 	Vulns []osvVulnerability `json:"vulns"`
@@ -456,8 +451,8 @@ func (r *osvQueryResponse) toAdvisories(packageName string) []Advisory {
 
 func extractAffected(affected []osvAffected, packageName string) (ranges []VersionRange, versions, fixed []string) {
 	for _, aff := range affected {
-		// Some vulns list multiple packages (e.g. lodash variants).
-		// Only consider entries that match our queried package name.
+		// Some entries cover several packages (e.g. lodash variants). Keep the
+		// one that was queried.
 		if aff.Package.Ecosystem != "npm" {
 			continue
 		}
@@ -508,7 +503,7 @@ func extractSeverity(v osvVulnerability) Severity {
 	if strings.HasPrefix(v.ID, "MAL-") {
 		return SeverityCritical
 	}
-	// 1) database_specific.severity — most reliable for GHSA-derived advisories
+	// 1) database_specific.severity, the most reliable for GHSA-derived advisories
 	if v.DatabaseSpecific != nil {
 		if raw, ok := v.DatabaseSpecific["severity"]; ok {
 			if s, ok := raw.(string); ok {
@@ -542,7 +537,7 @@ func extractSeverity(v osvVulnerability) Severity {
 			}
 		}
 	}
-	// 3) Fall back to CVSS score parsing — coarse but better than unknown
+	// 3) Fall back to the CVSS score
 	for _, s := range v.Severity {
 		if strings.HasPrefix(s.Type, "CVSS_V3") {
 			return cvssBucket(s.Score)
@@ -551,20 +546,14 @@ func extractSeverity(v osvVulnerability) Severity {
 	return SeverityUnknown
 }
 
-// cvssBucket maps a CVSS:3.1 vector or score to a coarse severity bucket. We
-// don't compute the score from the vector — we just look for the numeric
-// "score" if present (some entries have just the vector). This is best-effort
-// fallback when database_specific.severity isn't available.
+// cvssBucket converts a numeric CVSS score such as "9.8" to a severity. Some
+// entries only have a vector ("CVSS:3.1/AV:N/AC:L/..."). Scoring one needs the
+// full CVSS formula, so those return Unknown.
 func cvssBucket(scoreOrVector string) Severity {
-	// CVSS vectors look like "CVSS:3.1/AV:N/AC:L/...". Numeric scores look like
-	// "9.8" or "5.4". We only handle the numeric form — the vector form requires
-	// scoring math we'd rather not duplicate. Returning Unknown is preferable to
-	// guessing wrong from the vector.
 	score := strings.TrimSpace(scoreOrVector)
 	if strings.HasPrefix(score, "CVSS:") {
 		return SeverityUnknown
 	}
-	// Try to parse leading float
 	var f float64
 	if _, err := fmt.Sscanf(score, "%f", &f); err != nil {
 		return SeverityUnknown

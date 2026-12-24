@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { SOURCE_URL } from "../_lib/links";
 
-/** SiteHeader — the row above the headline on every page. */
+/** The row above the headline on every page. */
 export const SiteHeader = () => (
   <header className="mb-10 flex w-full items-center justify-between gap-4">
     <Link

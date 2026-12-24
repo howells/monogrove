@@ -3,9 +3,8 @@ import SwiftUI
 /// The dependency review: a queue of security findings, upgrade opportunities
 /// and maintenance guidance beside the detail for the selected item.
 ///
-/// It shares the package workspace grid, so Review and Packages read as the
-/// same instrument. Incomplete checks stay pinned to the queue footer rather
-/// than collapsing out of sight.
+/// It uses the same grid as the package workspace. Incomplete checks stay pinned
+/// to the queue footer.
 struct DependencyReview: View {
     let coordinator: AppCoordinator
     @State private var selections: [String: Set<String>] = [:]

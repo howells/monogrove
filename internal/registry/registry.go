@@ -1,9 +1,6 @@
-// Package registry handles communication with the npm registry to fetch
-// the latest version information for packages.
-//
-// The npm registry has a public JSON API — you can fetch metadata for any
-// package at: https://registry.npmjs.org/<package-name>
-// We use the "abbreviated" metadata endpoint which returns just what we need.
+// Package registry fetches package metadata from the npm registry, or from the
+// registry a project uses instead. It asks for the abbreviated format, which
+// leaves out READMEs and other fields Monogrove doesn't need.
 package registry
 
 import (
@@ -58,11 +55,7 @@ type PackageInfo struct {
 	FetchedAt     time.Time      // When we fetched this info
 }
 
-// Client is the npm registry client. It handles concurrent lookups
-// and rate limiting so we don't hammer the registry.
-//
-// In Go, there are no classes — you create a struct and attach methods to it.
-// This is Go's version of a class with methods.
+// Client looks up packages in the npm registry, a limited number at a time.
 type Client struct {
 	permissionMu    sync.RWMutex
 	permissions     map[string]bool
@@ -131,12 +124,10 @@ func WithoutCache() Option {
 	}
 }
 
-// New creates a registry client with sensible defaults.
+// New creates a registry client with the default limits and cache.
 func New(opts ...Option) *Client {
 	c := &Client{
 		httpClient: &http.Client{
-			// Set a timeout so we don't hang forever on slow responses.
-			// In Node, you'd use AbortController with setTimeout.
 			Timeout:   10 * time.Second,
 			Transport: newTransport(),
 		},
@@ -158,8 +149,8 @@ func New(opts ...Option) *Client {
 	return c
 }
 
-// npmAbbreviatedResponse is the shape of the npm registry's abbreviated
-// metadata response. We only care about the dist-tags field.
+// npmAbbreviatedResponse is the part of the registry's abbreviated metadata
+// that Monogrove reads.
 //
 // Example response for https://registry.npmjs.org/next (abbreviated):
 //
@@ -186,7 +177,7 @@ type npmAbbreviatedResponse struct {
 func computeMajorTips(versions map[string]json.RawMessage) map[int]string {
 	tips := make(map[int]string)
 	for v := range versions {
-		// Skip prereleases — semver labels them with a hyphen
+		// Skip prereleases, which semver marks with a hyphen
 		// (e.g. "6.0.0-beta.1", "5.0.0-rc.2").
 		if strings.Contains(v, "-") {
 			continue
@@ -209,12 +200,7 @@ func computeMajorTips(versions map[string]json.RawMessage) map[int]string {
 	return tips
 }
 
-// FetchLatest queries the npm registry for a single package's latest version.
-// It uses the abbreviated metadata format to minimize response size.
-//
-// The context parameter (ctx) is Go's way of handling cancellation and timeouts.
-// It's like AbortSignal in the Fetch API. If the context is cancelled (e.g.
-// the user hits Ctrl+C), the HTTP request is automatically aborted.
+// FetchLatest looks up one package's latest version.
 func (c *Client) FetchLatest(ctx context.Context, packageName string) (*PackageInfo, error) {
 	return c.fetchLatest(ctx, packageName, true)
 }
@@ -227,9 +213,8 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 	cacheKey := CacheKey(registryURL, packageName)
 	if c.cache != nil && !cache.Forced(ctx) {
 		if entry, ok := c.cache.Get(cacheKey); ok && len(entry.MajorTips) > 0 && len(entry.Versions) > 0 {
-			// Treat entries missing MajorTips as stale-shape and re-fetch so
-			// the "next major" strategy has data to work with. Once everyone's
-			// cache has been refreshed, this just behaves like a normal hit.
+			// An entry without MajorTips or Versions came from an older cache
+			// format, so it is fetched again.
 			return &PackageInfo{
 				Name:          packageName,
 				LatestVersion: entry.LatestVersion,
@@ -245,14 +230,12 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 	encodedName := url.PathEscape(packageName)
 	requestURL := fmt.Sprintf("%s/%s", registryURL, encodedName)
 
-	// Create an HTTP request with context (for cancellation support)
 	req, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating request for %s: %w", packageName, err)
 	}
 
-	// Request abbreviated metadata (much smaller response)
-	// This header tells npm to send just the summary, not the full package metadata
+	// Ask for the abbreviated metadata, which is much smaller.
 	req.Header.Set("Accept", "application/vnd.npm.install-v1+json")
 	authToken := c.npmConfig.authTokenFor(registryURL)
 	if authToken != "" {
@@ -265,16 +248,12 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 		req.Header.Set("Authorization", "Bearer "+authToken)
 	}
 
-	// Make the HTTP request
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetching %s: %w", packageName, err)
 	}
-	// defer runs when the function returns — like a finally block.
-	// This ensures we always close the response body (free the connection).
 	defer resp.Body.Close()
 
-	// Check for HTTP errors
 	if resp.StatusCode == 404 {
 		if authToken == "" && strings.HasPrefix(packageName, "@") {
 			return nil, fmt.Errorf("package %s not found on %s (404); private scoped packages may need npm auth", packageName, registryHost(registryURL))
@@ -295,7 +274,6 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 		)
 	}
 
-	// Read and parse the response body
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading response for %s: %w", packageName, err)
@@ -313,7 +291,6 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 		return nil, fmt.Errorf("parsing response for %s: %w", packageName, err)
 	}
 
-	// Extract the "latest" dist-tag
 	latest, ok := npmResp.DistTags["latest"]
 	if !ok {
 		return nil, fmt.Errorf("no 'latest' dist-tag for %s", packageName)
@@ -365,15 +342,9 @@ func registryAllowsCredentials(registryURL string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// FetchMany queries the npm registry for multiple packages concurrently.
-// It returns a map of package name → PackageInfo.
-// Packages that fail to fetch (e.g. private packages) are silently skipped.
-//
-// This uses the same goroutine + WaitGroup pattern from the scanner,
-// but adds a mutex-protected map for collecting results.
-//
-// The progressFn callback is called after each package is fetched,
-// with (completed, total) counts — use this to update a progress bar.
+// FetchMany looks up several packages at once. A package that fails is recorded
+// in Errors, along with its last cached version in Packages if there is one.
+// progressFn is called after each package with the number done and the total.
 func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressFn func(done, total int)) (*FetchManyResult, error) {
 	if c.cache != nil {
 		c.cache.Reload()
@@ -450,11 +421,11 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 	return result, nil
 }
 
-// AdvisoryLookupSkipReason returns nil when it is appropriate to send a
-// package name to a public advisory service such as OSV. Custom or
-// authenticated registries are treated as private trust boundaries by
-// default: a token on registry.npmjs.org can grant access to private packages,
-// so even an apparently public name is not assumed safe.
+// AdvisoryLookupSkipReason returns nil when a package name may be sent to a
+// public advisory service such as OSV. Names from custom registries are kept
+// back. So are scoped names when a token applies, because a token on
+// registry.npmjs.org can grant access to private packages. A package the user
+// has allowed is always sent.
 func (c *Client) AdvisoryLookupSkipReason(packageName string) error {
 	if err := updater.ValidatePackageName(packageName); err != nil {
 		return ErrAdvisoryInvalidPackage
@@ -502,9 +473,8 @@ func isPublicNPMRegistryURL(parsed *url.URL) bool {
 	return parsed.EscapedPath() == "" || parsed.EscapedPath() == "/"
 }
 
-// AdvisoryLookupAllowed is the boolean convenience used by callers that only
-// need a gate. Diagnostic paths should use AdvisoryLookupSkipReason so an
-// intentional privacy skip is not mistaken for a failed network request.
+// AdvisoryLookupAllowed is AdvisoryLookupSkipReason as a yes or no. Diagnostics
+// should use the reason, so a privacy skip is not mistaken for a failed request.
 func (c *Client) AdvisoryLookupAllowed(packageName string) bool {
 	return c.AdvisoryLookupSkipReason(packageName) == nil
 }

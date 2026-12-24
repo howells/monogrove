@@ -1,8 +1,8 @@
 import { getImageProps } from "next/image";
 
 /**
- * AppPicture — a picture of the app that follows the reader's light or dark
- * setting. `<picture>` rather than two `<Image>`s, so only one is downloaded.
+ * A picture of the app that follows the reader's light or dark setting.
+ * `<picture>` rather than two `<Image>`s, so only one is downloaded.
  */
 export const AppPicture = ({
   alt,

@@ -277,13 +277,8 @@ private struct ProjectOutlineView: NSViewRepresentable {
     }
 }
 
-/// Immutable search data for a single project-picker presentation.
-///
-/// This is deliberately separate from the view: it makes the performance
-/// characteristic explicit and keeps the filtering logic easy to test. Think
-/// of it like a memoized selector in a TypeScript app—the expensive, stable
-/// normalization happens once, while each query performs allocation-free
-/// lookups over those normalized values.
+/// Search data for the project picker. Each project's searchable text is joined
+/// and lowercased once, when the picker opens, instead of on every keystroke.
 struct ProjectPickerSearchIndex {
     private struct Entry {
         let project: ProjectListing

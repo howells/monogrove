@@ -24,8 +24,7 @@ const (
 	maxSidebarWidth = 72
 )
 
-// renderWorkspace is the workspace mode entry point. It picks split-pane vs
-// stacked layout based on the current terminal width.
+// renderWorkspace picks the split or stacked layout from the terminal width.
 func (m Model) renderWorkspace() string {
 	if m.width >= splitPaneMinWidth {
 		return m.renderWorkspaceSplit()
@@ -48,10 +47,8 @@ func (m Model) renderWorkspaceSplit() string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, sidebar, rule, detail)
 }
 
-// workspaceSidebarWidth gives the two working surfaces comparable visual
-// weight. The previous nominal 38-column pane was routinely widened by long
-// unbounded rows, so the divider landed wherever the content happened to end.
-// A clamped half-width is deterministic and keeps scoped package names useful.
+// workspaceSidebarWidth is half the window, within limits. A fixed width keeps
+// the divider still when rows are long and leaves room for scoped package names.
 func workspaceSidebarWidth(totalWidth int) int {
 	width := totalWidth / 2
 	if width < minSidebarWidth {
@@ -63,9 +60,8 @@ func workspaceSidebarWidth(totalWidth int) int {
 	return width
 }
 
-// renderWorkspaceStacked renders a single-column layout for narrow terminals.
-// The sidebar stays at the top; the detail block follows underneath. Cursor
-// movement is the same — the detail block always reflects the focused row.
+// renderWorkspaceStacked renders a single column for narrow terminals, with the
+// sidebar at the top and the focused package's details underneath.
 func (m Model) renderWorkspaceStacked() string {
 	var b strings.Builder
 	width := m.width
@@ -83,8 +79,8 @@ func (m Model) renderWorkspaceStacked() string {
 	}
 	b.WriteString(m.renderSidebar(width, listHeight))
 	b.WriteString("\n")
-	// Narrow-mode divider: a short dim rule with whitespace, not a full-width
-	// line — the section header in renderDetail provides enough separation.
+	// A short dim rule is enough here, because renderDetail starts with a
+	// section header.
 	b.WriteString(dimStyle.Render("  ─ ─ ─"))
 	b.WriteString("\n\n")
 	b.WriteString(m.renderDetail(width, detailHeight))
@@ -199,8 +195,7 @@ func (m Model) renderVerticalRule(height int) string {
 	return strings.Join(rows, "\n")
 }
 
-// renderStatsLine prints the dense one-line summary that replaces the old
-// rounded stat boxes:
+// renderStatsLine prints the one-line summary:
 //
 //	~/Sites · 42 projects · 1238 deps · 87 outdated · 4 critical
 //
@@ -303,7 +298,7 @@ func (m Model) renderDetail(width, height int) string {
 	)))
 	b.WriteString("\n\n")
 
-	// Version spread block — bar widths normalized to the largest bucket.
+	// Version spread, with bar widths relative to the largest bucket.
 	maxBar := width - 48
 	if maxBar < 12 {
 		maxBar = 12
@@ -345,8 +340,8 @@ func (m Model) renderDetail(width, height int) string {
 		b.WriteString("\n")
 	}
 
-	// Projects block under the version spread. Sorted by severity desc, then
-	// name. Purely informational — selection happens in the picker dialog.
+	// Projects using the package, sorted by severity then name. They are
+	// chosen in the picker, not here.
 	b.WriteString("\n")
 	projects := m.detailProjects(spread)
 	b.WriteString(" " + focusedTextStyle.Render("Projects"))

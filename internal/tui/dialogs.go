@@ -7,14 +7,9 @@ import (
 	"github.com/howells/monogrove/internal/updater"
 )
 
-// renderUpdateDialog draws the "are you sure?" prompt before running an
-// update. Three flavors:
-//
-//  1. Single-package single-project (the old m.updateTarget path)
-//  2. "Update all dependencies" in a project (updateAll target)
-//  3. Batch update of one package across many projects (pendingUpdates)
-//
-// All three share the same thin-border dialog frame and lowercase headlines.
+// renderUpdateDialog asks for confirmation before an update: of one package in
+// one project, of every dependency in a project, or of one package across
+// several projects.
 func (m Model) renderUpdateDialog() string {
 	if len(m.pendingUpdates) > 0 {
 		return m.renderBatchUpdateDialog()
@@ -59,9 +54,8 @@ func (m Model) renderUpdateDialog() string {
 	return dialogStyle.Render(content)
 }
 
-// renderUpdatePicker draws the project selection list. Used after the user
-// presses `u` on a package — they pick which projects to update before the
-// confirm dialog appears.
+// renderUpdatePicker draws the list of projects to choose from after the user
+// presses `u` on a package. The confirmation follows it.
 func (m Model) renderUpdatePicker() string {
 	if len(m.updateChoices) == 0 {
 		return dialogStyle.Render(dimStyle.Render("no outdated projects found."))
@@ -128,8 +122,8 @@ func (m Model) renderUpdatePicker() string {
 	return dialogStyle.Render(b.String())
 }
 
-// renderBatchUpdateDialog confirms a batch of project updates for a single
-// package — what you get after the picker.
+// renderBatchUpdateDialog confirms updating one package in the projects chosen
+// in the picker.
 func (m Model) renderBatchUpdateDialog() string {
 	packageName := m.pendingUpdates[0].packageName
 	selectedCount := len(m.pendingUpdates)
@@ -163,8 +157,7 @@ func (m Model) renderBatchUpdateDialog() string {
 	return dialogStyle.Render(b.String())
 }
 
-// renderHelp draws the full-screen help overlay. Kept terse and aligned —
-// no decorative borders inside the box.
+// renderHelp draws the full-screen help overlay.
 func (m Model) renderHelp() string {
 	help := `
   navigation
