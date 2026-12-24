@@ -1,0 +1,19 @@
+{
+  "name": "monogrove",
+  "private": true,
+  "scripts": {
+    "lint": "pnpm --dir site lint",
+    "prepare": "howells-husky",
+    "typecheck": "pnpm --dir site typecheck"
+  },
+  "lint-staged": {
+    "site/**/*.{js,ts,jsx,tsx,json,jsonc,css,md,mdx}": "pnpm --dir site exec howells-oxfmt --write"
+  },
+  "devDependencies": {
+    "@howells/husky": "^0.3.0"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "pnpm@10.33.2"
+}

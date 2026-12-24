@@ -1,0 +1,437 @@
+import SwiftUI
+
+/// The dependency review: a queue of security findings, upgrade opportunities
+/// and maintenance guidance beside the detail for the selected item.
+///
+/// It shares the package workspace grid, so Review and Packages read as the
+/// same instrument. Incomplete checks stay pinned to the queue footer rather
+/// than collapsing out of sight.
+struct DependencyReview: View {
+    let coordinator: AppCoordinator
+    @State private var selections: [String: Set<String>] = [:]
+
+    var body: some View {
+        let queue = ReviewQueue(coordinator: coordinator)
+        let selected = queue.item(for: coordinator.reviewSelectionID)
+        HStack(spacing: 0) {
+            ReviewQueueColumn(
+                queue: queue,
+                selectedID: selected?.id,
+                select: { coordinator.reviewSelectionID = $0 }
+            )
+            .frame(width: MonogroveMetrics.Workspace.sidebarWidth)
+            .overlay(alignment: .trailing) { ReviewSeparator() }
+            ReviewDetailColumn(
+                item: selected,
+                queue: queue,
+                coordinator: coordinator,
+                selections: $selections
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: - Queue model
+
+enum ReviewItem: Identifiable, Equatable {
+    case finding(ReviewFinding)
+    case release(ReleaseEvidence)
+    case guidance(DependencyGuidance)
+    case incompleteChecks
+
+    var id: String {
+        switch self {
+        case .finding(let finding): "finding:" + finding.id
+        case .release(let release): "release:" + release.id
+        case .guidance(let note): "guidance:" + note.id
+        case .incompleteChecks: "incomplete-checks"
+        }
+    }
+}
+
+/// Advisory severities arrive as free text from OSV and GitHub. They map onto
+/// the dependency palette for colour only; the label always carries the word.
+enum AdvisoryLevel: Int, Comparable {
+    case unknown, low, moderate, high, critical
+
+    init(_ raw: String) {
+        switch raw.lowercased() {
+        case "critical": self = .critical
+        case "high": self = .high
+        case "moderate", "medium": self = .moderate
+        case "low": self = .low
+        default: self = .unknown
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .critical: "Critical"
+        case .high: "High"
+        case .moderate: "Moderate"
+        case .low: "Low"
+        case .unknown: "Unrated"
+        }
+    }
+
+    /// Advisories are always an alert square; `palette` sets its colour.
+    var glyphLevel: SeverityGlyphLevel { .alert }
+
+    var palette: Severity {
+        switch self {
+        case .critical: .critical
+        case .high: .major
+        case .moderate: .minor
+        case .low, .unknown: .unknown
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+extension PackageSpread {
+    /// The colour of a security escalation. The helper raises HIGH and
+    /// CRITICAL advisories alike to `.critical`; the advisory evidence for
+    /// the given projects, or the whole package, says which it was.
+    func advisoryTone(projects: [String]? = nil) -> Severity? {
+        let fromChecks = (checks ?? [])
+            .filter { check in projects.map { $0.contains(check.project) } ?? true }
+            .compactMap { $0.securitySeverity.map { AdvisoryLevel($0) } }
+        let levels = fromChecks.isEmpty ? (advisories ?? []).map { AdvisoryLevel($0.severity) } : fromChecks
+        return levels.max()?.palette
+    }
+}
+
+struct ReviewQueue {
+    let findings: [ReviewFinding]
+    let releases: [ReleaseEvidence]
+    let guidance: [DependencyGuidance]
+    let coverageGaps: [GraphCoverage]
+    let securityGaps: [(package: String, check: CheckOutcome)]
+
+    @MainActor
+    init(coordinator: AppCoordinator) {
+        let snapshot = coordinator.workspace.snapshot
+        findings = (snapshot?.findings ?? []).sorted {
+            (AdvisoryLevel($0.severity), $1.package) > (AdvisoryLevel($1.severity), $0.package)
+        }
+        let candidates = (snapshot?.releases ?? []).filter { $0.reviewCandidate == true }
+        releases = candidates.filter { !Self.isFullyDeferred($0) }
+            + candidates.filter { Self.isFullyDeferred($0) }
+        guidance = (snapshot?.packages ?? []).flatMap { coordinator.visibleGuidance(for: $0) }
+        graphTotal = snapshot?.graph?.coverage.count ?? 0
+        coverageGaps = (snapshot?.graph?.coverage ?? []).filter { $0.status != "checked" }
+        securityGaps = (snapshot?.advisoryChecks ?? [:])
+            .filter { $0.value.status != "checked" || $0.value.stale }
+            .sorted { $0.key < $1.key }
+            .map { (package: $0.key, check: $0.value) }
+    }
+
+    let graphTotal: Int
+
+    var incompleteCount: Int { coverageGaps.count + securityGaps.count }
+
+    /// Projects that were not fully checked come first: an empty findings list
+    /// says nothing about them.
+    @MainActor
+    var incompleteSummary: String {
+        let projects = ReviewFormat.count(coverageGaps.count, "project")
+        let packages = ReviewFormat.count(securityGaps.count, "package")
+        if securityGaps.isEmpty { return "\(projects) not fully checked" }
+        if coverageGaps.isEmpty { return "\(packages) not checked" }
+        return "Incomplete: \(projects), \(packages)"
+    }
+
+    @MainActor
+    var emptyFindingsSummary: String {
+        let checked = graphTotal - coverageGaps.count
+        if incompleteCount == 0 { return "No known security findings" }
+        if coverageGaps.isEmpty { return "None found in the packages checked" }
+        if checked == 0 { return "No project could be fully checked" }
+        return "None found in the \(ReviewFormat.count(checked, "project")) checked"
+    }
+
+    /// Nil when a zero would read as a clean result.
+    var findingsCount: Int? {
+        findings.isEmpty && incompleteCount > 0 ? nil : findings.count
+    }
+
+    var items: [ReviewItem] {
+        findings.map(ReviewItem.finding)
+            + releases.map(ReviewItem.release)
+            + guidance.map(ReviewItem.guidance)
+            + (incompleteCount > 0 ? [.incompleteChecks] : [])
+    }
+
+    func item(for id: String?) -> ReviewItem? {
+        items.first { $0.id == id } ?? items.first
+    }
+
+    static func isFullyDeferred(_ release: ReleaseEvidence) -> Bool {
+        let projects = Set(release.projects ?? [])
+        return !projects.isEmpty && projects.isSubset(of: Set(release.deferredProjects ?? []))
+    }
+
+    static func activeProjects(_ release: ReleaseEvidence) -> [String] {
+        let deferred = Set(release.deferredProjects ?? [])
+        return (release.projects ?? []).filter { !deferred.contains($0) }
+    }
+}
+
+@MainActor
+enum ReviewFormat {
+    private static let timestamp = ISO8601DateFormatter()
+    private static let day: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
+    static func date(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        return timestamp.date(from: raw) ?? day.date(from: String(raw.prefix(10)))
+    }
+
+    static func relative(_ raw: String?) -> String? {
+        guard let date = date(raw) else { return nil }
+        return relativeFormatter.localizedString(for: date, relativeTo: .now)
+    }
+
+    static func calendarDay(_ raw: String?) -> String? {
+        date(raw)?.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+
+    static func count(_ value: Int, _ noun: String) -> String {
+        "\(value) \(noun)\(value == 1 ? "" : "s")"
+    }
+}
+
+// MARK: - Queue column
+
+private struct ReviewQueueColumn: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let queue: ReviewQueue
+    let selectedID: String?
+    let select: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Dependency review")
+                    .font(.monogrove(size: 12, weight: .medium))
+                    .foregroundStyle(theme.secondaryInk)
+                Spacer()
+            }
+            .padding(.horizontal, MonogroveMetrics.Layout.edge)
+            .frame(height: MonogroveMetrics.Layout.bandHeight)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    section("Security findings", count: queue.findingsCount) {
+                        if queue.findings.isEmpty {
+                            emptyRow(queue.emptyFindingsSummary, isWarning: queue.incompleteCount > 0)
+                        }
+                        ForEach(queue.findings) { finding in
+                            let level = AdvisoryLevel(finding.severity)
+                            row(.finding(finding), label: finding.package, detail: finding.version, trailing: "\(finding.exposures.count)") {
+                                SeverityGlyph(level: level.glyphLevel, tone: level.palette)
+                            }
+                            .accessibilityLabel("\(level.title) finding, \(finding.package) \(finding.version)")
+                        }
+                    }
+                    section("Upgrade opportunities", count: queue.releases.filter { !ReviewQueue.isFullyDeferred($0) }.count) {
+                        if queue.releases.isEmpty {
+                            emptyRow("No upgrades to review")
+                        }
+                        ForEach(queue.releases) { release in
+                            let deferred = ReviewQueue.isFullyDeferred(release)
+                            row(.release(release), label: release.package, detail: release.version, trailing: deferred ? "deferred" : "\(ReviewQueue.activeProjects(release).count)") {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.monogrove(size: 8.5, weight: .bold))
+                                    .foregroundStyle(theme.mutedSoft)
+                            }
+                            .opacity(deferred ? 0.6 : 1)
+                        }
+                    }
+                    if !queue.guidance.isEmpty {
+                        section("Maintenance guidance", count: queue.guidance.count) {
+                            ForEach(queue.guidance) { note in
+                                row(.guidance(note), label: note.package, detail: nil, trailing: nil) {
+                                    Image(systemName: "lightbulb")
+                                        .font(.monogrove(size: 9.5, weight: .medium))
+                                        .foregroundStyle(theme.mutedSoft)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 10)
+            }
+            Divider()
+            footer
+        }
+        .background(theme.secondarySurface)
+    }
+
+    private func section<Content: View>(
+        _ title: String,
+        count: Int?,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        // A section, not a stack, so the list only builds the rows on screen.
+        Section {
+            content()
+        } header: {
+            HStack(spacing: 6) {
+                Text(title)
+                if let count {
+                    Text("\(count)")
+                        .monospacedDigit()
+                        .foregroundStyle(theme.mutedSoft)
+                }
+            }
+            .font(.monogrove(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.muted)
+            .padding(.horizontal, MonogroveMetrics.Layout.edge)
+            .padding(.top, 14)
+            .padding(.bottom, 5)
+            .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func emptyRow(_ text: String, isWarning: Bool = false) -> some View {
+        Text(text)
+            .font(MonogroveTypography.compact)
+            .foregroundStyle(isWarning ? theme.severity(.major) : theme.mutedSoft)
+            .padding(.horizontal, MonogroveMetrics.Layout.edge)
+            .frame(height: MonogroveMetrics.Sidebar.packageRowHeight)
+    }
+
+    private func row<Glyph: View>(
+        _ item: ReviewItem,
+        label: String,
+        detail: String?,
+        trailing: String?,
+        @ViewBuilder glyph: () -> Glyph
+    ) -> some View {
+        let isSelected = item.id == selectedID
+        return Button { select(item.id) } label: {
+            HStack(spacing: MonogroveMetrics.Layout.iconGap) {
+                glyph().frame(width: MonogroveMetrics.Layout.iconColumn)
+                Text(label)
+                    .font(isSelected ? MonogroveTypography.selectedPackageName : MonogroveTypography.packageName)
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let detail {
+                    Text(detail)
+                        .font(MonogroveTypography.compactVersion)
+                        .foregroundStyle(theme.mutedSoft)
+                        .lineLimit(1)
+                        .layoutPriority(-1)
+                }
+                Spacer(minLength: 4)
+                if let trailing {
+                    Text(trailing)
+                        .font(MonogroveTypography.compact)
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? theme.secondaryInk : theme.muted)
+                }
+            }
+            .padding(.horizontal, MonogroveMetrics.Layout.outset)
+            .frame(height: MonogroveMetrics.Sidebar.highlightHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
+                        .fill(theme.selection)
+                }
+            }
+            .monogroveHoverSurface(cornerRadius: MonogroveMetrics.Control.standardRadius, isEnabled: !isSelected)
+            .frame(height: MonogroveMetrics.Sidebar.packageRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, MonogroveMetrics.Layout.edge - MonogroveMetrics.Layout.outset)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var footer: some View {
+        let isSelected = selectedID == ReviewItem.incompleteChecks.id
+        return Button {
+            if queue.incompleteCount > 0 { select(ReviewItem.incompleteChecks.id) }
+        } label: {
+            HStack(spacing: MonogroveMetrics.Layout.iconGap) {
+                Group {
+                    if queue.incompleteCount > 0 {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.monogrove(size: 10.5))
+                            .foregroundStyle(theme.severityGraphic(.major))
+                            .accessibilityHidden(true)
+                    } else {
+                        ReviewDot(color: theme.severityGraphic(.patch))
+                    }
+                }
+                .frame(width: MonogroveMetrics.Layout.iconColumn)
+                Text(queue.incompleteCount > 0 ? queue.incompleteSummary : "Every check completed")
+                    .font(MonogroveTypography.compactMedium)
+                    .foregroundStyle(queue.incompleteCount > 0 ? theme.severity(.major) : theme.secondaryInk)
+                Spacer()
+                if queue.incompleteCount > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(.monogrove(size: 9, weight: .semibold))
+                        .foregroundStyle(theme.mutedSoft)
+                }
+            }
+            .padding(.horizontal, MonogroveMetrics.Layout.outset)
+            .frame(height: MonogroveMetrics.Sidebar.highlightHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
+                        .fill(theme.selection)
+                }
+            }
+            .monogroveHoverSurface(
+                cornerRadius: MonogroveMetrics.Control.standardRadius,
+                isEnabled: queue.incompleteCount > 0 && !isSelected
+            )
+            .padding(.horizontal, MonogroveMetrics.Layout.edge - MonogroveMetrics.Layout.outset)
+            .frame(height: MonogroveMetrics.Layout.footerHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(queue.incompleteCount == 0)
+        .accessibilityHint("Shows projects and packages whose checks could not be completed.")
+    }
+}
+
+struct ReviewDot: View {
+    let color: Color
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(
+                width: MonogroveMetrics.Control.statusDotSize,
+                height: MonogroveMetrics.Control.statusDotSize
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct ReviewSeparator: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    var body: some View {
+        Rectangle()
+            .fill(theme.line)
+            .frame(width: MonogroveMetrics.Workspace.separatorWidth)
+    }
+}

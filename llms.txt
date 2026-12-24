@@ -1,0 +1,29 @@
+# Monogrove
+
+Monogrove finds outdated and vulnerable npm packages across all the JavaScript projects in a folder, and updates the ones you choose. It has a Mac app, a terminal app and this command line.
+
+## Commands
+
+- `monogrove schema --json`: machine-readable command schema.
+- `monogrove scan --json --fields totalProjects,uniqueDependencies,projects --limit 20`
+- `monogrove outdated --json --fields name,latestVersion,worstSeverity,projectCount --limit 20`
+- `monogrove outdated --ndjson --fields name,latestVersion,worstSeverity`
+- `monogrove check <project> --json`
+- `monogrove internal --json`
+- `monogrove update <package> --all --dry-run --json`
+- `monogrove update <package> --projects <project-a>,<project-b> --dry-run --json`
+- `monogrove update <package> --projects <project-a>,<project-b> --yes --plan <plan-id> --json`
+- `printf '%s' '{"package":"typescript","projects":["web"],"dryRun":true}' | monogrove update --payload-stdin --json`
+
+## Invariants
+
+- Always do a dry run first. Updating needs `--yes` and the dry run's `planId`, with the same projects and strategy.
+- Prefer `--projects` over `--all` unless the user explicitly wants every outdated project.
+- Use `--fields` and `--limit` to protect the context window.
+- Parse stdout as JSON/NDJSON. Progress and warnings may appear on stderr for human commands.
+- When stdout is piped, read commands default to JSON.
+- Treat JSON error objects as hard failures.
+
+## Update safety
+
+`monogrove update` changes nothing without `--yes` and a reviewed plan. Package names are validated, and package-manager commands run without a shell.

@@ -1,0 +1,33 @@
+# dependencies
+node_modules
+.pnpm-store
+
+# next.js
+.next
+out
+
+# production
+build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# Production uses system fonts. Keep any local font experiments untracked;
+# never commit or serve font binaries from this directory.
+public/fonts/
+.vercel
+
+# Playwright keeps these diagnostics only for local/CI failure inspection.
+playwright-report/
+test-results/
+blob-report/

@@ -1,0 +1,39 @@
+# Binary (the compiled binary in project root)
+/grove
+/monogrove
+
+# Native Xcode and release build products. Source assets live under macos/.
+/build/
+/build/native/
+/dist/
+
+# Dependencies (root tooling)
+node_modules/
+
+# Go
+vendor/
+*.profraw
+
+# Arc local activity log
+.arc/
+
+# Claude Code local tooling (preview server config, etc.)
+.claude/
+
+# Secrets (Apple notarization, etc.)
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+.vercel
+
+# Built frontend assets
+frontend/dist/
+frontend/node_modules/
+frontend/package.json.md5

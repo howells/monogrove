@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+/* `@theme inline` emits utilities that read `var(--ink)` where they are used,
+   so every `text-ink`, `bg-panel` and `border-line` follows light or dark
+   without a `dark:` variant. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-2: var(--bg-2);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-teal: var(--teal);
+  --color-teal-deep: var(--teal-deep);
+
+  /* Geist Mono is self-hosted by next/font in the root layout. */
+  --font-mono:
+    var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    /* Stops iOS inflating type when the phone turns landscape. */
+    -webkit-text-size-adjust: 100%;
+    font-feature-settings: "kern", "liga";
+  }
+  ::selection {
+    background: oklch(0.42 0.06 195);
+    color: oklch(0.985 0.008 88);
+  }
+}
+
+/* The `.d1` scope carries every page on this site: warm cream, deep ink,
+   one teal accent, the system sans, and mono only for real commands.
+   Every page mounts it, so the tokens live here. */
+@layer components {
+  /* `.night` repeats the tokens because they resolve where they are declared. */
+  .d1,
+  .d1 .night {
+    --bg: light-dark(oklch(0.972 0.012 88), oklch(0.18 0.012 240));
+    --bg-2: light-dark(oklch(0.948 0.016 88), oklch(0.215 0.012 240));
+    --panel: light-dark(oklch(1 0 0), oklch(0.24 0.012 240));
+    --line: light-dark(
+      oklch(0.18 0.01 240 / 0.12),
+      oklch(0.95 0.005 240 / 0.1)
+    );
+    --line-strong: light-dark(
+      oklch(0.18 0.01 240 / 0.32),
+      oklch(0.95 0.005 240 / 0.22)
+    );
+    --ink: light-dark(oklch(0.18 0.012 240), oklch(0.965 0.008 88));
+    --ink-soft: light-dark(oklch(0.42 0.012 240), oklch(0.78 0.012 240));
+    --ink-faint: light-dark(oklch(0.52 0.01 240), oklch(0.68 0.01 240));
+    /* Cyan glares on a dark page, so there the accent is a warm cream. */
+    --teal: light-dark(oklch(0.42 0.06 195), oklch(0.86 0.02 88));
+    --teal-deep: light-dark(oklch(0.32 0.05 195), oklch(0.96 0.024 88));
+
+    @apply bg-bg text-ink font-sans;
+  }
+
+  .d1 {
+    color-scheme: light dark;
+  }
+
+  /* The terminal's band is dark whichever setting the reader uses. */
+  .d1 .night {
+    color-scheme: dark;
+  }
+
+  /* Six text styles, and only six. Anything on the page is one of these;
+     emphasis comes from colour and weight, never a fresh size.
+
+     display — the headline. One per page.
+     lead    — the standfirst under it. One per page.
+     title   — a homepage section that carries its own picture.
+     heading — every other section and feature title.
+     prose   — paragraphs, labels, links and buttons.
+     mono    — commands someone could type, and nothing else. */
+  .d1 .display {
+    @apply font-sans font-semibold tracking-[-0.025em];
+  }
+
+  .d1 .lead {
+    @apply text-ink-soft font-sans text-[18px] leading-[1.55];
+  }
+
+  .d1 .title {
+    @apply text-ink font-sans text-[30px] leading-[1.12] font-semibold tracking-[-0.022em] text-balance sm:text-[40px];
+  }
+
+  .d1 .heading {
+    @apply text-ink font-sans text-[20px] leading-[1.3] font-semibold tracking-[-0.01em] text-balance;
+  }
+
+  .d1 .prose {
+    @apply text-ink-soft font-sans text-[15px] leading-[1.6];
+  }
+
+  /* Inline code inside prose is the mono style, optically matched rather
+     than resized: Geist Mono runs a larger x-height than the sans, so at
+     a literal 1em it reads bigger than the words either side of it.
+     0.92em brings the x-heights level. */
+  .d1 .prose code {
+    @apply font-mono text-[0.92em];
+  }
+
+  .d1 .mono {
+    @apply font-mono text-[13px];
+    /* A command is typed character by character, so no ligatures. */
+    font-feature-settings:
+      "liga" 0,
+      "ss01" 1;
+  }
+
+  .d1-link {
+    transition:
+      color 150ms cubic-bezier(0.25, 1, 0.5, 1),
+      background-color 150ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .d1-link {
+    transition-duration: 0s;
+  }
+}

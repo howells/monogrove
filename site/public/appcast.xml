@@ -1,0 +1,473 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Monogrove update feed (Sparkle-format).
+
+  Each release adds a new <item> at the top of <channel>. The release
+  process produces these entries with:
+
+    - <sparkle:shortVersionString> = MONOGROVE_VERSION from
+      macos/Config/Version.xcconfig
+    - <sparkle:minimumSystemVersion> = LSMinimumSystemVersion from the
+      native app's Info.plist
+    - <enclosure url=...> = the public DMG URL (e.g. GitHub Releases or
+      monogrove.com/releases/Monogrove-x.y.z.dmg)
+    - <enclosure length=...> = byte size of the DMG
+    - <enclosure sparkle:edSignature=...> = optional EdDSA signature once
+      Sparkle.framework download verification is wired into the app.
+
+  Items are processed by:
+    - The Monogrove app itself (in-app "Update available" banner)
+    - Homebrew Cask's livecheck (so `brew upgrade` notices new versions)
+
+  The 0.3.0 native cutover adds a new item with minimum macOS 26.0. Older
+  items retain their original minimum system versions.
+-->
+<rss version="2.0"
+     xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+     xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Monogrove Changelog</title>
+    <link>https://monogrove.com/appcast.xml</link>
+    <description>Most recent updates to Monogrove</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.4.4</title>
+      <pubDate>Thu, 24 Dec 2026 20:40:00 +0000</pubDate>
+      <sparkle:shortVersionString>0.4.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.4.dmg"
+        length="14723538"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Security checks</h2>
+        <ul>
+          <li><strong>Known malware is found.</strong> Monogrove now recognises reports that name exact versions, such as the compromised releases of <code>chalk</code> 5.6.1 and <code>debug</code> 4.4.2. Earlier versions missed them, so rescan after updating.</li>
+          <li><strong>Better suggested fixes.</strong> If a fix has a known problem of its own, Monogrove looks for the next version without one. It no longer suggests a pre-release.</li>
+          <li><strong>Fix direct and transitive copies together.</strong> Review security fix now plans both at once, and only for the version you're looking at.</li>
+          <li><strong>Clearer about what wasn't checked.</strong> An empty list no longer shows 0 findings when some checks didn't finish. Packages from Git or a direct download are listed as not checked, instead of being compared with the npm package of the same name.</li>
+        </ul>
+        <h2>Privacy</h2>
+        <ul>
+          <li><strong>Private package names stay private.</strong> Packages from Git, a folder, a download or your own workspace are no longer looked up online. Monogrove also follows each project's own registry settings for npm, pnpm, Yarn and Bun. Before this, some of those names could be sent to npm or OSV.dev.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>A damaged Bun, Yarn or npm lockfile no longer stops the whole scan.</li>
+          <li>Packages used by a Yarn-patched dependency are always included.</li>
+          <li><strong>Fewer delays.</strong> A registry that doesn't answer no longer delays a scan for every package it hosts, and Monogrove stops asking GitHub for release notes once it reaches the hourly limit.</li>
+          <li>Monogrove gives back about half the memory it used once a scan finishes.</li>
+          <li>In the project picker, a folder's checkbox updates when you choose a project inside it.</li>
+          <li>A dry run no longer labels clean files as uncommitted, and guidance that takes a lot of effort now shows a full effort bar.</li>
+          <li>In the terminal app, the internal filter shows every package your own projects publish. Before, it only recognised one publisher's packages.</li>
+          <li>Labels, errors and command line help use plainer, more consistent words.</li>
+          <li>Selected tabs and empty checkboxes are easier to see, and the arrow keys move between tabs again.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.4 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.4.3</title>
+      <pubDate>Thu, 24 Dec 2026 15:41:20 +0000</pubDate>
+      <sparkle:shortVersionString>0.4.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.3.dmg"
+        length="14578819"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>New</h2>
+        <ul>
+          <li><strong>Bun and Yarn security checks.</strong> Monogrove now reads <code>bun.lock</code> and <code>yarn.lock</code>, so it can find security problems in the packages your packages bring in. Projects that only have the older <code>bun.lockb</code> are asked to run <code>bun install --save-text-lockfile</code>.</li>
+          <li><strong>One entry per affected version.</strong> Security problems are grouped by package and version. Each entry lists every known problem, the versions that fix them all and the projects affected.</li>
+          <li><strong>A tidier look.</strong> Tabs, checkboxes, filters and buttons have been redrawn, and the sidebar now lines up from top to bottom.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li><strong>Much less memory.</strong> Monogrove could use several gigabytes when you had hundreds of projects. It now stores far less while it scans, and scanning is quicker.</li>
+          <li><strong>Security checks when you're signed in to npm.</strong> Public packages without a scope, such as <code>react</code>, are now checked even if you're signed in to npm. Scoped packages, such as <code>@acme/kit</code>, still need your permission.</li>
+          <li><strong>Fewer projects marked as not fully checked.</strong> Large projects, and projects using the newest pnpm lockfiles, are now read in full.</li>
+          <li>Results from very large workspaces no longer fail to load.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li><code>monogrove review --json</code> has a new layout for security problems, with one entry per package version.</li>
+          <li>Monogrove 0.4.3 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.4.2</title>
+      <pubDate>Thu, 24 Dec 2026 10:07:45 +0000</pubDate>
+      <sparkle:shortVersionString>0.4.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.2.dmg"
+        length="14508680"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Bug fixes</h2>
+        <ul>
+          <li><strong>Your window stays how you left it.</strong> Monogrove now reopens at the same size and in the same place. Before, it usually went back to its default size every time.</li>
+          <li>Old window positions that built up in Monogrove's settings are cleared the first time you open this version.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.2 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.4.1</title>
+      <pubDate>Wed, 23 Dec 2026 15:30:09 +0000</pubDate>
+      <sparkle:shortVersionString>0.4.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.1.dmg"
+        length="14507476"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li><strong>A clear warning when a project can't be checked.</strong> Projects without a lockfile used to show no security problems, which looked safe. Monogrove now says how many projects weren't fully checked, which ones and why, in the app and in the terminal.</li>
+          <li><strong>Everything lines up.</strong> Tabs, lists, headings and buttons now share the same edges in every part of the window, and the window buttons sit in the middle of the title bar.</li>
+        </ul>
+        <h2>Improvements</h2>
+        <ul>
+          <li>Review fits narrow windows. The main button and the advisory link are no longer cut off when the update plan is open.</li>
+          <li>In Review, each version sits under the detail it belongs to.</li>
+          <li>Update results show an arrow beside Command output, so you can see that it opens.</li>
+          <li>Scroll bars appear only while you scroll, unless your Mac is set to always show them.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Version numbers no longer break across two lines in a narrow window.</li>
+          <li>VoiceOver no longer reads the names of icon files.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.1 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.4.0</title>
+      <pubDate>Wed, 23 Dec 2026 11:42:46 +0000</pubDate>
+      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.0.dmg"
+        length="14397553"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li><strong>A new review screen.</strong> It lists known security problems, upgrades worth considering and packages you may no longer need. For each security problem you see how the package reaches each project and the nearest version that fixes it.</li>
+          <li><strong>Security fixes.</strong> Choose Fix to plan only the updates that resolve a known problem.</li>
+          <li><strong>Release notes beside each upgrade.</strong> Monogrove reads them from the package's GitHub page. You can put a release off for chosen projects, or copy a prompt for looking into it in your own terminal.</li>
+          <li><strong>A quieter design.</strong> The app uses standard Mac controls, one accent colour and a single symbol for how big each update is. Red is kept for critical problems.</li>
+        </ul>
+        <h2>Improvements</h2>
+        <ul>
+          <li>The project list drops to one column when space is tight, so long names stay readable.</li>
+          <li>Private packages are still left out of security checks. You can now allow a check for one package at a time.</li>
+          <li>After an update, Monogrove checks the installed versions and known problems again.</li>
+          <li>The command line can now review projects, look into an upgrade, put a release off and allow a security check. Run <code>monogrove help</code> to see how.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Very large folders no longer stop the app from loading.</li>
+          <li>Command-period now cancels the update confirmation, as Escape does.</li>
+          <li>VoiceOver now reads what to do when a package manager is missing.</li>
+          <li>In the terminal, the update size no longer runs into the dividing line.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.0 requires macOS 26.0 or later.</li>
+          <li>Reviewing upgrades contacts GitHub for public packages. The privacy page at monogrove.com/privacy lists everything Monogrove sends.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.3.0</title>
+      <pubDate>Sat, 01 Aug 2026 12:22:27 +0100</pubDate>
+      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.3.0.dmg"
+        length="12742613"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li><strong>A genuinely native Mac app.</strong> The desktop has been rebuilt in SwiftUI and AppKit, preserving Monogrove's visual character and complete workflow while replacing Wails, React, and WebKit.</li>
+          <li><strong>Native interaction throughout.</strong> Large package and project collections are virtualized, the project picker behaves as a keyboard-accessible tree, update confirmation is a proper window sheet, and the split view uses native resizing and accessibility actions.</li>
+          <li><strong>A hardened Go helper.</strong> The scanner, updater, CLI, and TUI remain Go, now connected to the app through a private, versioned, strictly validated protocol.</li>
+          <li><strong>A more legible terminal UI.</strong> The TUI now uses a role-based adaptive palette, clearer hierarchy, responsive columns and histogram scaling, and shapes as well as colour for status.</li>
+        </ul>
+        <h2>Improvements</h2>
+        <ul>
+          <li>Scanning uses bounded workers, parses shared lockfiles once, cancels superseded work promptly, and defends workspace and mutation paths against traversal and symlink escapes.</li>
+          <li>Reviewed update plans are consumed atomically, package-manager process trees are terminated on cancellation, and helper failure during an update is reported as an unknown outcome instead of being replayed.</li>
+          <li>Progress is coalesced for a responsive interface, with improved contrast, Reduce Motion and Reduce Transparency support, complete accessible names, and deliberate VoiceOver announcements.</li>
+          <li>The project picker prebuilds an immutable search index, keeping 10,000-project searches within the 50 ms p95 interaction budget.</li>
+          <li>The app and bundled helper are universal arm64/x86_64 binaries, signed with Developer ID, notarized, and stapled by Apple.</li>
+          <li>Native focus restoration and helper-team verification are covered by release-only tests, including keyboard-only confirmation and real Security.framework signature inspection.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.3.0 requires macOS 26.0 or later. The Go CLI and TUI remain available, and all older release artifacts remain unchanged.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.2.0</title>
+      <pubDate>Fri, 03 Jul 2026 12:05:38 +0100</pubDate>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.2.0.dmg"
+        length="25735906"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li><strong>pnpm catalog support.</strong> Dependencies using the <code>catalog:</code> protocol are detected, shown with a <code>catalog</code> tag, and updated by editing <code>pnpm-workspace.yaml</code> once — preserving your comments, quoting, and formatting — then reinstalling. One update covers every consumer, keeps the range operator, and never de-catalogs a dependency into a pinned version.</li>
+          <li><strong>Grouping folders.</strong> Repos nested one level under a folder (e.g. <code>~/Sites/clients/*</code>) are now detected instead of silently skipped, and appear as collapsible folder groups in the project picker — visually distinct from monorepos.</li>
+          <li><strong>"Current range" update strategy.</strong> A new default that moves each dependency to the newest version its <code>package.json</code> range already allows, alongside Latest and Next-major.</li>
+        </ul>
+        <h2>Improvements</h2>
+        <ul>
+          <li>Project-picker redesign: folders and monorepos share one collapse interaction, with a small kind icon (folder vs. monorepo) beside the package-manager tag.</li>
+          <li>Dependencies updated across the app (React 19, Vite 8, TypeScript 6, Go modules) and the marketing site (Next 16.2.10), clearing all known npm advisories.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Catalog updates run through the desktop app; the standalone CLI update path is unchanged this release.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.11</title>
+      <pubDate>Sun, 03 May 2026 21:50:00 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.11</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.11.dmg"
+        length="25697042"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Bulk update across multiple projects. Filter the workspace to the folders you want, then hit "Update all" to dry-run every outdated dependency in one go — review the plan, confirm, run.</li>
+          <li>Multi-project updates require an explicit "I understand" confirmation with a short countdown before any commands execute. Single-project and per-package updates are unchanged.</li>
+          <li>Project picker shows a loader during refresh, so there's no silent dead time after committing a filter change.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.10</title>
+      <pubDate>Sat, 02 May 2026 20:24:00 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.10</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.10.dmg"
+        length="25684988"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Dependency notes. Monogrove now surfaces lightweight editorial guidance for packages that are deprecated, effectively retired, replaced by stable platform APIs, or commonly swapped for modern alternatives.</li>
+          <li>Dependency notes are collapsed by default, can be dismissed locally, and can be restored if hidden.</li>
+          <li>Packages with visible dependency notes now show a small green note icon beside the package name.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>These notes are deliberately not security advisories. They are prompts for future cleanup, written to be easy to ignore when the package is already earning its place.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.9</title>
+      <pubDate>Sat, 02 May 2026 18:00:00 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.9</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.9.dmg"
+        length="25631830"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Update every package in a folder. Pick a single project (or filter the workspace down to one) and the inspector now offers a one-click <strong>Dry run all to latest</strong> — every outdated dependency planned, deduped, and presented as a single batch before anything touches disk.</li>
+          <li>A small <code>All to latest →</code> shortcut in the Update plan header lets you switch from a package-scoped plan to a folder-wide plan without backing out.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Bun projects no longer show up as NPM. Bun 1.2+ ships a JSONC <code>bun.lock</code> (the older <code>bun.lockb</code> is gone); Monogrove now detects both, and also honours the Corepack <code>"packageManager": "bun@x.y.z"</code> field in <code>package.json</code> as the authoritative signal — so even projects with no lockfile yet classify correctly.</li>
+          <li>No more duplicate plan/result cards for projects that ship multiple targets in the same run.</li>
+          <li>The missing-package-manager banner collapses repeated failures into one row per affected target instead of repeating the same project name.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.8</title>
+      <pubDate>Sat, 02 May 2026 07:48:46 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.8.dmg"
+        length="25605539"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Notes</h2>
+        <ul>
+          <li>Tags the appcast.xml fetch with an anonymous install-source query parameter (<code>brew</code>, <code>dmg</code>, or <code>dev</code>) so the project can aggregate install-method breakdowns from Vercel access logs. No per-install identifiers and no new endpoints — every install with the same source sends an identical query string.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.7</title>
+      <pubDate>Sat, 02 May 2026 07:41:12 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.7.dmg"
+        length="25606224"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Routes Homebrew installs to <code>brew upgrade --cask monogrove</code> instead of opening the release DMG in a browser. Both the in-app update banner and the Check for Updates menu now detect a Homebrew install and offer a one-click copy of the brew command.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.6</title>
+      <pubDate>Sat, 02 May 2026 07:29:59 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.6.dmg"
+        length="25604076"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Finds <code>pnpm</code>, <code>yarn</code>, <code>bun</code>, and <code>npm</code> when Monogrove is launched as a Mac app. GUI launches inherit a minimal <code>PATH</code> from launchd, so package managers installed via Homebrew or standalone installers weren't being seen, and every batch update failed with the same opaque error.</li>
+          <li>Replaces the raw <code>executable file not found</code> error with a friendly per-package-manager install hint pointing at the canonical install command.</li>
+        </ul>
+        <h2>What's new</h2>
+        <ul>
+          <li>When a package manager isn't installed, the Results panel shows a single banner per missing tool with a count of affected projects, instead of repeating the same error card across every project.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.5</title>
+      <pubDate>Fri, 01 May 2026 13:34:59 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.5.dmg"
+        length="25592554"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Adds an About Monogrove item to the app menu so you can see the running app version from a native dialog.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.4</title>
+      <pubDate>Fri, 01 May 2026 13:15:13 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.4.dmg"
+        length="25591854"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Adds a package severity dropdown in the sidebar so you can quickly filter to Critical, High, Minor, Patch, or Current package groups.</li>
+          <li>The sidebar footer now shows package-list context instead of repeating the workspace project count.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Removes the empty app-update banner spacer when no update is available.</li>
+          <li>Keeps the severity filter count aligned with the active Outdated / All view.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.3</title>
+      <pubDate>Fri, 01 May 2026 11:15:01 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.3.dmg"
+        length="25593945"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Checks npm alias dependencies against their real registry package name, so <code>colorscope: npm:@howells/colorscope@...</code> is resolved as <code>@howells/colorscope</code>.</li>
+          <li>Reads npm registry configuration and auth tokens from <code>.npmrc</code> / <code>~/.npmrc</code> for registry metadata checks.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Fixes private <code>@howells/*</code> package checks in some workspaces.</li>
+          <li>Shows clearer registry errors when scoped packages may need npm authentication.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.2</title>
+      <pubDate>Fri, 01 May 2026 10:49:28 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.2.dmg"
+        length="25551006"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Adds native app menu actions for checking for app updates and installing the bundled <code>monogrove</code> CLI/TUI command into your PATH.</li>
+          <li>Shows exact registry packages that could not be checked, including the registry error reason.</li>
+          <li>Sorts package lists by project count so the most widely-used packages stay at the top.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Reserves red for critical security issues, with amber/yellow/green/grey used for lower-risk update states.</li>
+          <li>Fixes website font loading, mobile layout polish, and screenshot hydration behavior.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
+      <title>Version 0.1.1</title>
+      <pubDate>Thu, 30 Apr 2026 18:35:29 +0100</pubDate>
+      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.1.1.dmg"
+        length="25540610"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>What's new</h2>
+        <ul>
+          <li>Bundles the standalone CLI/TUI inside Monogrove.app so Homebrew can install both the Mac app and the terminal command from the same cask.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li>Signs the bundled CLI/TUI binary before notarization, fixing release validation for the combined app package.</li>
+        </ul>
+      ]]></description>
+    </item>
+  </channel>
+</rss>

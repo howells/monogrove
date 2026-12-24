@@ -1,0 +1,196 @@
+import SwiftUI
+
+/// The two button treatments used outside the calibrated package header:
+/// a filled blue primary action and a bordered surface action, both at the
+/// 28-point standard control height.
+struct MonogroveButtonStyle: ButtonStyle {
+    enum Kind {
+        case primary
+        case secondary
+    }
+
+    var kind: Kind = .secondary
+
+    func makeBody(configuration: Configuration) -> some View {
+        MonogroveButtonBody(configuration: configuration, kind: kind)
+    }
+}
+
+private struct MonogroveButtonBody: View {
+    @Environment(MonogroveTheme.self) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    let configuration: ButtonStyleConfiguration
+    let kind: MonogroveButtonStyle.Kind
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
+        configuration.label
+            .font(.monogrove(size: 12, weight: .medium))
+            .foregroundStyle(kind == .primary ? theme.onAccent : theme.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(minHeight: MonogroveMetrics.Control.standardHeight)
+            .background(kind == .primary ? theme.accent : theme.surface, in: shape)
+            .overlay {
+                if kind == .secondary {
+                    shape.stroke(theme.line, lineWidth: 1)
+                }
+            }
+            .contentShape(shape)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+    }
+}
+
+/// How many projects a primary action covers. Set in the label's own line, so
+/// the button keeps equal padding on both sides.
+struct MonogroveButtonCount: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .monospacedDigit()
+            .foregroundStyle(theme.onAccent.opacity(0.8))
+    }
+}
+
+/// A choice that fills when it is on. The fill
+/// reaches `Layout.outset` past the label, so place it with
+/// `selectableOutset` to keep the label itself on the shared edge.
+struct SelectableButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        SelectableButtonBody(configuration: configuration, isSelected: isSelected)
+    }
+}
+
+private struct SelectableButtonBody: View {
+    @Environment(MonogroveTheme.self) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
+        configuration.label
+            .font(MonogroveTypography.compactMedium)
+            .foregroundStyle(isSelected ? theme.ink : theme.muted)
+            .lineLimit(1)
+            .padding(.horizontal, MonogroveMetrics.Layout.outset)
+            .frame(height: MonogroveMetrics.Control.compactHeight)
+            .background(isSelected ? theme.selectedControl : .clear, in: shape)
+            .monogroveHoverSurface(
+                cornerRadius: MonogroveMetrics.Control.standardRadius,
+                isEnabled: isEnabled && !isSelected
+            )
+            .contentShape(shape)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+    }
+}
+
+extension View {
+    /// Lets a selectable button's fill hang past the pane edge its label sits on.
+    func selectableOutset(_ edges: Edge.Set) -> some View {
+        padding(edges, -MonogroveMetrics.Layout.outset)
+    }
+}
+
+/// One choice from a few, as plain labels. With keyboard navigation on, the
+/// arrow keys move the choice as they would in a segmented control.
+struct MonogroveTabs<Value: Hashable>: View {
+    let accessibilityLabel: String
+    let options: [(title: String, value: Value)]
+    @Binding var selection: Value
+    @FocusState private var focused: Value?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                Button(option.title) { selection = option.value }
+                    .buttonStyle(SelectableButtonStyle(isSelected: option.value == selection))
+                    .focused($focused, equals: option.value)
+                    .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+            }
+        }
+        .fixedSize()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: move(by: -1)
+            case .right: move(by: 1)
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func move(by step: Int) {
+        guard let current = options.firstIndex(where: { $0.value == selection }),
+              options.indices.contains(current + step) else { return }
+        selection = options[current + step].value
+        focused = selection
+    }
+}
+
+/// A small sentence-case tag for a row's state, such as "Deferred". Always
+/// neutral: colour in lists is reserved for the severity glyph.
+struct MonogroveChip: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.monogrove(size: 10.5, weight: .medium))
+            .foregroundStyle(theme.muted)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                theme.secondarySurface,
+                in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.selectedSegmentRadius)
+            )
+            .fixedSize()
+    }
+}
+
+/// An icon in the shared icon column, then text on the shared text edge.
+struct IconColumnLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: MonogroveMetrics.Layout.iconGap) {
+            configuration.icon
+                .frame(width: MonogroveMetrics.Layout.iconColumn)
+            configuration.title
+        }
+    }
+}
+
+/// A disclosure that draws its own arrow. In a list the standard one is hidden,
+/// so nothing shows that the row opens.
+struct RowDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right")
+                        .imageScale(.small)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                    configuration.label
+                }
+                .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}

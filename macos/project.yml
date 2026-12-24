@@ -1,0 +1,125 @@
+# Source of truth for Monogrove.xcodeproj. Regenerate with:
+#   xcodegen generate --spec macos/project.yml
+# Do not add source files by hand in Xcode; the directory source entries below
+# discover them and keep local and CI projects reproducible.
+name: Monogrove
+options:
+  bundleIdPrefix: com.danielhowells
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+configs:
+  Debug: debug
+  # Optimized exactly like Release, but intentionally launchable by XCTest.
+  # The distributable Release build keeps the hardened runtime enabled.
+  Performance: release
+  Release: release
+configFiles:
+  Debug: Config/Version.xcconfig
+  Performance: Config/Version.xcconfig
+  Release: Config/Version.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    CLANG_ENABLE_MODULES: YES
+targets:
+  Monogrove:
+    type: application
+    platform: macOS
+    sources:
+      - path: Monogrove
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove
+        PRODUCT_NAME: Monogrove
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Monogrove
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHighResolutionCapable: YES
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        COMBINE_HIDPI_IMAGES: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        # Development and test builds keep their own settings, so running them
+        # never moves the installed app's window.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove.debug
+        Performance:
+          PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove.debug
+          ENABLE_TESTABILITY: YES
+          ENABLE_HARDENED_RUNTIME: NO
+    preBuildScripts:
+      - name: Build bundled Go helper
+        script: |
+          "$SRCROOT/Scripts/build-helper.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(BUILT_PRODUCTS_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/monogrove"
+  AdversarialHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: TestFixtures/AdversarialHelper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove.fixture-helper
+        PRODUCT_NAME: AdversarialHelper
+        CODE_SIGNING_ALLOWED: NO
+        SKIP_INSTALL: YES
+  MonogroveTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MonogroveTests
+    dependencies:
+      - target: Monogrove
+      - target: AdversarialHelper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove.tests
+        GENERATE_INFOPLIST_FILE: YES
+  MonogroveUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: MonogroveUITests
+    dependencies:
+      - target: Monogrove
+      - target: AdversarialHelper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.danielhowells.monogrove.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Monogrove:
+    build:
+      targets:
+        Monogrove: all
+        AdversarialHelper: [test]
+    test:
+      gatherCoverageData: true
+      targets:
+        - MonogroveTests
+        - MonogroveUITests
+    run:
+      config: Debug
+    archive:
+      config: Release
+  MonogrovePerformance:
+    build:
+      targets:
+        Monogrove: [test]
+        AdversarialHelper: [test]
+    test:
+      config: Performance
+      # XcodeGen otherwise picks the alphabetically first build target here.
+      # That made the non-code-signed adversarial helper the Release test host,
+      # so macOS library validation rejected the XCTest bundle before any
+      # performance measurement could run.
+      macroExpansion: Monogrove
+      targets:
+        - MonogroveTests
