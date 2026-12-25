@@ -665,3 +665,19 @@ func TestEditorFailureShowsUntilTheNextKey(t *testing.T) {
 		t.Fatal("the message stayed after a key press")
 	}
 }
+
+func TestUppercaseUUpdatesTheOutdatedProjectWhenNamesMatch(t *testing.T) {
+	t.Parallel()
+
+	model := testWorkspaceModel()
+	current := model.scanResult.Projects[0]
+	current.Path = "/tmp/sites/other/demo"
+	current.PackageManager = scanner.Bun
+	current.Dependencies = []scanner.Dependency{{Name: "next", Current: "16.0.0", Latest: "16.0.0"}}
+	model.scanResult.Projects = append([]scanner.Project{current}, model.scanResult.Projects...)
+
+	got, _ := model.initiateUpdate(true)
+	if got.updateTarget == nil || got.updateTarget.projectPath != "/tmp/sites/demo" || got.updateTarget.pm != scanner.NPM {
+		t.Fatalf("updateTarget = %+v, want npm in /tmp/sites/demo", got.updateTarget)
+	}
+}

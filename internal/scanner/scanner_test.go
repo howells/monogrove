@@ -1173,3 +1173,24 @@ func sliceEqualUnordered(a, b []string) bool {
 	}
 	return true
 }
+
+// Updates choose projects by name, so two repos called "web" in different
+// folders must not share one.
+func TestScanGivesProjectsWithTheSameFolderNameDifferentNames(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	for _, dir := range []string{"web", "client-a/web", "client-b/web", "client-b/api"} {
+		mustWriteJSON(t, filepath.Join(root, dir, "package.json"), `{"dependencies": {"react": "^19.0.0"}}`)
+	}
+
+	result, err := New(root).Scan()
+	if err != nil {
+		t.Fatalf("Scan returned error: %v", err)
+	}
+	names := projectNames(result.Projects)
+	want := []string{"web", "client-a/web", "client-b/web", "api"}
+	if !sliceEqualUnordered(names, want) {
+		t.Fatalf("project names = %v, want %v", names, want)
+	}
+}

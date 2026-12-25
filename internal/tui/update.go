@@ -423,18 +423,13 @@ func (m Model) initiateUpdate(updateAll bool) (Model, tea.Cmd) {
 			m.statusMsg = fmt.Sprintf("%s is already up to date everywhere.", item.key)
 			return m, nil
 		}
-		for _, p := range m.scanResult.Projects {
-			if p.Name == target.projectName {
-				m.updateTarget = &updateTarget{
-					projectName: p.Name,
-					projectPath: p.Path,
-					pm:          p.PackageManager,
-					updateAll:   true,
-				}
-				m.showUpdateDialog = true
-				return m, nil
-			}
+		m.updateTarget = &updateTarget{
+			projectName: target.projectName,
+			projectPath: target.projectPath,
+			pm:          target.pm,
+			updateAll:   true,
 		}
+		m.showUpdateDialog = true
 		return m, nil
 	}
 

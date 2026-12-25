@@ -698,6 +698,7 @@ sendLoop:
 		projects = append(projects, project)
 	}
 
+	makeNamesUnique(root, projects)
 	markWorkspaceDependencies(projects)
 	markInternalDependencies(projects)
 
@@ -870,6 +871,30 @@ func groupDirFor(scanRoot, projectDir, monorepoRoot string) string {
 		return segments[0]
 	}
 	return ""
+}
+
+// makeNamesUnique renames projects that share a name to their path under the scan
+// root, e.g. "client-a/web" and "client-b/web" instead of two called "web".
+// Updates choose projects by name. It repeats because a new name can match
+// another project's.
+func makeNamesUnique(root string, projects []Project) {
+	for changed := true; changed; {
+		changed = false
+		counts := map[string]int{}
+		for _, project := range projects {
+			counts[project.Name]++
+		}
+		for i := range projects {
+			if counts[projects[i].Name] < 2 {
+				continue
+			}
+			rel, err := filepath.Rel(root, projects[i].Path)
+			if err == nil && rel != "." && rel != projects[i].Name {
+				projects[i].Name = rel
+				changed = true
+			}
+		}
+	}
 }
 
 // markInternalDependencies finds the packages installed from a registry that one
@@ -1211,7 +1236,8 @@ func (i *lockfileIndex) versionsFor(projectDir, monorepoRoot string, pm PackageM
 	}
 }
 
-// buildProjectName returns a human-readable, unique name for a project.
+// buildProjectName returns a human-readable name for a project. Two projects can
+// still get the same one; see makeNamesUnique.
 //
 //   - Standalone project: just the folder name ("cedar-street")
 //   - Monorepo root:      the folder name ("next-forge")
