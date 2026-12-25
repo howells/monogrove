@@ -174,7 +174,7 @@ func (m Model) renderHelp() string {
   ───────
   enter or u  update focused package (opens project picker)
   U           update every dependency in the focused project
-  o           open focused project in editor
+  o           open focused project in $VISUAL, $EDITOR or VS Code
   s           rescan projects
   r           change projects folder
 

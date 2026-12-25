@@ -50,16 +50,15 @@ type Model struct {
 	filteredItems []listItem              // Current items shown in the list (after filtering)
 
 	// UI state
-	scope      Scope           // Filter chip inside the workspace
-	phase      Phase           // Current lifecycle phase
-	cursor     int             // Which list item is selected (0-indexed)
-	scrollY    int             // Scroll offset for the list
-	filterText string          // Current search/filter text
-	filtering  bool            // Is the filter input active?
-	expanded   map[string]bool // Reserved for narrow-mode expand
-	width      int             // Terminal width (updated on resize)
-	height     int             // Terminal height (updated on resize)
-	pulseOn    bool            // Toggle for the status pill dot pulse
+	scope      Scope  // Filter chip inside the workspace
+	phase      Phase  // Current lifecycle phase
+	cursor     int    // Which list item is selected (0-indexed)
+	scrollY    int    // Scroll offset for the list
+	filterText string // Current search/filter text
+	filtering  bool   // Is the filter input active?
+	width      int    // Terminal width (updated on resize)
+	height     int    // Terminal height (updated on resize)
+	pulseOn    bool   // Toggle for the status pill dot pulse
 
 	// RequestRootChange is set when the user presses `r` to choose another
 	// projects folder. The terminal app quits, and cmd/monogrove/main.go reads
@@ -85,6 +84,7 @@ type Model struct {
 	pendingUpdates   []updateTarget        // Confirmed batch of package updates
 	updateResult     *updater.UpdateResult // Result of last update
 	updateResults    []*updater.UpdateResult
+	editorError      string // Why the last `o` failed, until the next key press
 	updateProgress   <-chan updateProgressMsg
 
 	// Config
@@ -146,6 +146,12 @@ type updateBatchDoneMsg struct {
 	results []*updater.UpdateResult
 }
 
+// editorClosedMsg is sent when the editor opened by `o` exits or fails to start.
+type editorClosedMsg struct {
+	editor string
+	err    error
+}
+
 type updateProgressMsg struct {
 	Package        string
 	Project        string
@@ -167,7 +173,6 @@ func NewModel(rootDir string) Model {
 		advisory:        advisory.New(),
 		scope:           ScopeOutdated,
 		phase:           Scanning,
-		expanded:        make(map[string]bool),
 		selectedUpdates: make(map[int]bool),
 		statusMsg:       "Scanning projects...",
 	}

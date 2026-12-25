@@ -43,7 +43,7 @@ func (m Model) View() string {
 		return b.String()
 	}
 
-	if banner := m.renderUpdateBanner(); banner != "" {
+	if banner := m.renderBanner(); banner != "" {
 		b.WriteString(banner)
 		b.WriteString("\n\n")
 	}
@@ -115,8 +115,12 @@ func (m Model) renderHelpBar() string {
 	return "  " + strings.Join(parts, dimStyle.Render("  "))
 }
 
-// renderUpdateBanner shows update results at the top of the workspace.
-func (m Model) renderUpdateBanner() string {
+// renderBanner shows update results, or why the editor didn't open, at the top
+// of the workspace.
+func (m Model) renderBanner() string {
+	if m.editorError != "" {
+		return errorStyle.Render(" ● " + m.editorError)
+	}
 	if len(m.updateResults) > 0 {
 		successes := 0
 		for _, r := range m.updateResults {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -618,5 +619,49 @@ func TestWorkspaceMarksProjectsThatWereNotFullyChecked(t *testing.T) {
 	}
 	if got, want := m.renderGapsLine(minSidebarWidth), " ! 200 projects not fully checked"; got != want {
 		t.Fatalf("narrow warning = %q, want %q", got, want)
+	}
+}
+
+func TestEditorCommandPrefersVisualThenEditorThenVSCode(t *testing.T) {
+	for _, test := range []struct{ visual, editor, want string }{
+		{"zed --wait", "vim", "zed --wait /tmp/a b"},
+		{"", "vim", "vim /tmp/a b"},
+		{"", "", "code /tmp/a b"},
+	} {
+		t.Setenv("VISUAL", test.visual)
+		t.Setenv("EDITOR", test.editor)
+		if got := strings.Join(editorCommand("/tmp/a b").Args, " "); got != test.want {
+			t.Errorf("VISUAL=%q EDITOR=%q: got %q, want %q", test.visual, test.editor, got, test.want)
+		}
+	}
+}
+
+// Two projects can share a name, so the editor must open the outdated one by
+// path.
+func TestEditorOpensTheOutdatedProjectWhenNamesMatch(t *testing.T) {
+	t.Parallel()
+
+	model := testWorkspaceModel()
+	current := model.scanResult.Projects[0]
+	current.Path = "/tmp/sites/other/demo"
+	current.Dependencies = []scanner.Dependency{{Name: "next", Current: "16.0.0", Latest: "16.0.0"}}
+	model.scanResult.Projects = append([]scanner.Project{current}, model.scanResult.Projects...)
+
+	if got := model.editorProjectPath("next"); got != "/tmp/sites/demo" {
+		t.Fatalf("path = %q, want /tmp/sites/demo", got)
+	}
+}
+
+func TestEditorFailureShowsUntilTheNextKey(t *testing.T) {
+	t.Parallel()
+
+	sized, _ := testWorkspaceModel().Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	model, _ := sized.Update(editorClosedMsg{editor: "nope", err: errors.New("not found")})
+	if view := model.View(); !strings.Contains(view, "couldn't open nope: not found") {
+		t.Fatalf("view does not explain the failure:\n%s", view)
+	}
+	model, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if strings.Contains(model.View(), "couldn't open") {
+		t.Fatal("the message stayed after a key press")
 	}
 }

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -97,8 +98,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Re-scan to reflect changes
 		return m, m.doScan()
 
+	case editorClosedMsg:
+		if msg.err != nil {
+			m.editorError = fmt.Sprintf("couldn't open %s: %v. Set $VISUAL or $EDITOR to your editor.", msg.editor, msg.err)
+		}
+		return m, nil
+
 	// Keyboard events
 	case tea.KeyMsg:
+		m.editorError = ""
 		return m.handleKey(msg)
 	}
 
@@ -662,38 +670,46 @@ func renderUpdateProgressStatus(msg updateProgressMsg) string {
 	)
 }
 
-// openInEditor opens the focused package's most outdated project in VS Code.
+// openInEditor opens the focused package's most outdated project in the user's
+// editor.
 func (m Model) openInEditor() (Model, tea.Cmd) {
 	if m.cursor >= len(m.filteredItems) {
 		return m, nil
 	}
-
-	item := m.filteredItems[m.cursor]
-	target := m.firstOutdatedPackageTarget(item.key)
-	if target == nil {
-		// Nothing is outdated, so open the first project that uses this package.
-		// The key then still works in the `all` scope.
-		for _, p := range m.scanResult.Projects {
-			for _, dep := range p.Dependencies {
-				if dep.Name == item.key {
-					return m, tea.ExecProcess(openEditorCmd(p.Path), func(err error) tea.Msg {
-						return nil
-					})
-				}
-			}
-		}
+	path := m.editorProjectPath(m.filteredItems[m.cursor].key)
+	if path == "" {
 		return m, nil
 	}
-	for _, p := range m.scanResult.Projects {
-		if p.Name == target.projectName {
-			return m, tea.ExecProcess(openEditorCmd(p.Path), func(err error) tea.Msg {
-				return nil
-			})
-		}
-	}
-	return m, nil
+	cmd := editorCommand(path)
+	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return editorClosedMsg{editor: cmd.Args[0], err: err}
+	})
 }
 
-func openEditorCmd(path string) *exec.Cmd {
+// editorProjectPath returns the package's most outdated project. When nothing
+// is outdated it returns the first project that uses the package, so the key
+// still works in the `all` scope.
+func (m Model) editorProjectPath(packageName string) string {
+	if target := m.firstOutdatedPackageTarget(packageName); target != nil {
+		return target.projectPath
+	}
+	for _, p := range m.scanResult.Projects {
+		for _, dep := range p.Dependencies {
+			if dep.Name == packageName {
+				return p.Path
+			}
+		}
+	}
+	return ""
+}
+
+// editorCommand opens path in $VISUAL, then $EDITOR, then VS Code. The variables
+// may include arguments, e.g. "code --wait".
+func editorCommand(path string) *exec.Cmd {
+	for _, name := range []string{"VISUAL", "EDITOR"} {
+		if args := strings.Fields(os.Getenv(name)); len(args) > 0 {
+			return exec.Command(args[0], append(args[1:], path)...)
+		}
+	}
 	return exec.Command("code", path)
 }
