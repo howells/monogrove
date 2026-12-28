@@ -65,6 +65,7 @@
 		C72B75E6BFE848525CDD9476 /* onboarding-1040-dark.png in Resources */ = {isa = PBXBuildFile; fileRef = A4DE3C2EB32EAE676C7FE436 /* onboarding-1040-dark.png */; };
 		CDA14B7240F8E6942957D6AB /* result-1040-dark.png in Resources */ = {isa = PBXBuildFile; fileRef = AC002C8388375B211B8DCD21 /* result-1040-dark.png */; };
 		CE53FD3196AE7B8D6D17EF24 /* result-1280-light.png in Resources */ = {isa = PBXBuildFile; fileRef = B26B299BC1F449E4318934B4 /* result-1280-light.png */; };
+		D40994451803468379103AE8 /* ReviewPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD32743BBAE97B34C45837C7 /* ReviewPerformanceTests.swift */; };
 		D44B13D83B780754325509CF /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24CB4050E7FE9A1DA340FBC /* OnboardingView.swift */; };
 		D5055871E5BB97D1CCD2CC83 /* result-1280-dark.png in Resources */ = {isa = PBXBuildFile; fileRef = 4946A02E449941C338156E6C /* result-1280-dark.png */; };
 		D6E835A83AD23390A46EA1B3 /* NativeFocusButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 287A4519330AB70B4440C257 /* NativeFocusButton.swift */; };
@@ -181,6 +182,7 @@
 		D7EBF4849F1AC42C19C75A8B /* MonogroveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MonogroveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA8E9B7BB241FCDAA65E2F30 /* progress-1280-light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "progress-1280-light.png"; sourceTree = "<group>"; };
 		DCF52041AD76E5436B842DD2 /* WorkspaceBanners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBanners.swift; sourceTree = "<group>"; };
+		DD32743BBAE97B34C45837C7 /* ReviewPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPerformanceTests.swift; sourceTree = "<group>"; };
 		DDEF6AFB04B83276BD402C19 /* PackageTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackageTableView.swift; sourceTree = "<group>"; };
 		DE9554E71FA5BB7A66489855 /* MonogroveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonogroveApp.swift; sourceTree = "<group>"; };
 		E468DE2D766C5444051E3776 /* ProtocolAndSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolAndSafetyTests.swift; sourceTree = "<group>"; };
@@ -333,6 +335,7 @@
 				6EB56E2D375C00CD35B0C73A /* PerformanceTests.swift */,
 				E468DE2D766C5444051E3776 /* ProtocolAndSafetyTests.swift */,
 				1AE536C3B7BC5E67808831CC /* ReviewArithmeticTests.swift */,
+				DD32743BBAE97B34C45837C7 /* ReviewPerformanceTests.swift */,
 				381BC9C6DE3C648321D01EC8 /* StateTests.swift */,
 				5B38430E885D8C454BFD8FE1 /* VisualBaselineRecorderTests.swift */,
 			);
@@ -595,6 +598,7 @@
 				ADA55B34870D004735E29CA9 /* PerformanceTests.swift in Sources */,
 				6483E1D8945727B8BDEA1256 /* ProtocolAndSafetyTests.swift in Sources */,
 				08B294C21A1A1C047248D7F3 /* ReviewArithmeticTests.swift in Sources */,
+				D40994451803468379103AE8 /* ReviewPerformanceTests.swift in Sources */,
 				22F3F79F2D9021AEEF97D62D /* StateTests.swift in Sources */,
 				6CDFBFC82078D349D9251B5A /* VisualBaselineRecorderTests.swift in Sources */,
 			);

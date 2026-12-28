@@ -11,7 +11,8 @@ struct ReviewDetailColumn: View {
     let item: ReviewItem?
     let queue: ReviewQueue
     let coordinator: AppCoordinator
-    @Binding var selections: [String: Set<String>]
+    /// Kept here, not in the parent, so ticking a project leaves the queue alone.
+    @State private var selections: [String: Set<String>] = [:]
 
     var body: some View {
         Group {
@@ -47,8 +48,10 @@ struct ReviewDetailColumn: View {
     /// Selections default to the first ten affected projects, matching the
     /// helper's investigation scope, and persist per item while Review is open.
     private func selection(_ id: String, defaults: [String]) -> Binding<Set<String>> {
-        Binding(
-            get: { selections[id] ?? Set(Array(Set(defaults)).sorted().prefix(10)) },
+        // Worked out once: every row reads this binding.
+        let initial = Set(Set(defaults).sorted().prefix(10))
+        return Binding(
+            get: { selections[id] ?? initial },
             set: { selections[id] = $0 }
         )
     }
@@ -411,6 +414,7 @@ private struct SelectableRow<Content: View>: View {
     }
 }
 
+/// Rows divided by rules. Lazy, because a finding can reach hundreds of projects.
 private struct RuledList<Item: Identifiable, Row: View>: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -418,12 +422,14 @@ private struct RuledList<Item: Identifiable, Row: View>: View {
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
-                    Rectangle().fill(theme.line).frame(height: 1)
+                VStack(spacing: 0) {
+                    if index > 0 {
+                        Rectangle().fill(theme.line).frame(height: 1)
+                    }
+                    row(item)
                 }
-                row(item)
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
@@ -836,9 +842,6 @@ private struct ReleaseDetail: View {
     let coordinator: AppCoordinator
     @Binding var selection: Set<String>
 
-    private var deferred: Set<String> { Set(release.deferredProjects ?? []) }
-    private var projects: [String] { Array(Set(release.projects ?? [])).sorted() }
-
     /// Installed version per project, from the package's version spread.
     private var installed: [String: String] {
         let spread = coordinator.workspace.snapshot?.packages
@@ -851,21 +854,20 @@ private struct ReleaseDetail: View {
         return result
     }
 
-    private var widestJump: VersionJump? {
-        let jumps = projects.compactMap { installed[$0].flatMap { VersionJump(from: $0, to: release.version) } }
-        return jumps.max { $0.severity < $1.severity }
-    }
-
-    private var lowestInstalled: String? {
-        projects.compactMap { installed[$0] }
+    var body: some View {
+        // Worked out once here: every row reads them.
+        let deferred = Set(release.deferredProjects ?? [])
+        let projects = Set(release.projects ?? []).sorted()
+        let installed = installed
+        let installedVersions = Set(projects.compactMap { installed[$0] })
+        let widestJump = installedVersions
+            .compactMap { VersionJump(from: $0, to: release.version) }
+            .max { $0.severity < $1.severity }
+        let lowestInstalled = installedVersions
             .compactMap { raw in LooseVersion(raw).map { (raw, $0) } }
             .min { $0.1 < $1.1 }?.0
-    }
-
-    private var selectedActive: [String] { selection.subtracting(deferred).sorted() }
-    private var selectedDeferred: [String] { selection.intersection(deferred).sorted() }
-
-    var body: some View {
+        let selectedActive = selection.subtracting(deferred).sorted()
+        let selectedDeferred = selection.intersection(deferred).sorted()
         ReviewDetailLayout {
             ReviewTitle(name: release.package, version: release.version, arrow: true)
         } actions: {

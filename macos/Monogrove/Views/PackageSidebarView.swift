@@ -66,8 +66,6 @@ private struct WorkspaceRootButton: View {
 }
 
 private struct PackageFilterBar: View {
-    @Environment(MonogroveTheme.self) private var theme
-
     let coordinator: AppCoordinator
 
     /// Most severe first, matching the order of the selection chips.
@@ -88,44 +86,19 @@ private struct PackageFilterBar: View {
             )
             .selectableOutset(.leading)
             Spacer(minLength: 8)
-            severityMenu
+            QuietMenu(
+                accessibilityLabel: "Filter packages by severity",
+                options: [(title: "Any severity", value: Severity?.none)]
+                    + Self.severities.map { (title: $0.title, value: Severity?.some($0)) },
+                selection: Binding(
+                    get: { coordinator.selection.severityFilter },
+                    set: { coordinator.setSeverityFilter($0) }
+                ),
+                dividesFirst: true
+            )
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .frame(height: MonogroveMetrics.Layout.bandHeight)
-    }
-
-    private var severityMenu: some View {
-        Menu {
-            Picker("Severity", selection: Binding(
-                get: { coordinator.selection.severityFilter },
-                set: { coordinator.setSeverityFilter($0) }
-            )) {
-                Text("Any severity").tag(Severity?.none)
-                Divider()
-                ForEach(Self.severities, id: \.self) { severity in
-                    Text(severity.title).tag(Severity?.some(severity))
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            HStack(spacing: 4) {
-                Text(coordinator.selection.severityFilter?.title ?? "Any severity")
-                    .font(MonogroveTypography.compactMedium)
-                    .foregroundStyle(theme.secondaryInk)
-                MonogroveIcon(name: "LucideChevronDown", size: 14)
-                    .foregroundStyle(theme.mutedSoft)
-                    .padding(.trailing, -MonogroveMetrics.Layout.chevronInset)
-            }
-            .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("Filter packages by severity")
-        .accessibilityValue(coordinator.selection.severityFilter?.title ?? "Any severity")
     }
 }
 

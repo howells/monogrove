@@ -7,14 +7,15 @@ import SwiftUI
 /// to the queue footer.
 struct DependencyReview: View {
     let coordinator: AppCoordinator
-    @State private var selections: [String: Set<String>] = [:]
+    @AppStorage("reviewOrder") private var order = ReviewOrder.severity
 
     var body: some View {
-        let queue = ReviewQueue(coordinator: coordinator)
+        let queue = ReviewQueue(coordinator: coordinator, order: order)
         let selected = queue.item(for: coordinator.reviewSelectionID)
         HStack(spacing: 0) {
             ReviewQueueColumn(
                 queue: queue,
+                order: $order,
                 selectedID: selected?.id,
                 select: { coordinator.reviewSelectionID = $0 }
             )
@@ -23,8 +24,7 @@ struct DependencyReview: View {
             ReviewDetailColumn(
                 item: selected,
                 queue: queue,
-                coordinator: coordinator,
-                selections: $selections
+                coordinator: coordinator
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -102,6 +102,18 @@ extension PackageSpread {
     }
 }
 
+/// How the queue is sorted.
+enum ReviewOrder: String, CaseIterable {
+    case severity, projects
+
+    var title: String {
+        switch self {
+        case .severity: "Most severe"
+        case .projects: "Most projects"
+        }
+    }
+}
+
 struct ReviewQueue {
     let findings: [ReviewFinding]
     let releases: [ReleaseEvidence]
@@ -110,12 +122,23 @@ struct ReviewQueue {
     let securityGaps: [(package: String, check: CheckOutcome)]
 
     @MainActor
-    init(coordinator: AppCoordinator) {
+    init(coordinator: AppCoordinator, order: ReviewOrder) {
         let snapshot = coordinator.workspace.snapshot
-        findings = (snapshot?.findings ?? []).sorted {
+        let bySeverity = (snapshot?.findings ?? []).sorted {
             (AdvisoryLevel($0.severity), $1.package) > (AdvisoryLevel($1.severity), $0.package)
         }
-        let candidates = (snapshot?.releases ?? []).filter { $0.reviewCandidate == true }
+        var candidates = (snapshot?.releases ?? []).filter { $0.reviewCandidate == true }
+        switch order {
+        case .severity:
+            findings = bySeverity
+        case .projects:
+            // Sorting is stable, so ties stay in the default order.
+            findings = bySeverity.sorted { $0.exposures.count > $1.exposures.count }
+            candidates = candidates
+                .map { (release: $0, projects: Self.activeProjects($0).count) }
+                .sorted { $0.projects > $1.projects }
+                .map(\.release)
+        }
         releases = candidates.filter { !Self.isFullyDeferred($0) }
             + candidates.filter { Self.isFullyDeferred($0) }
         guidance = (snapshot?.packages ?? []).flatMap { coordinator.visibleGuidance(for: $0) }
@@ -218,6 +241,7 @@ private struct ReviewQueueColumn: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let queue: ReviewQueue
+    @Binding var order: ReviewOrder
     let selectedID: String?
     let select: (String) -> Void
 
@@ -227,7 +251,12 @@ private struct ReviewQueueColumn: View {
                 Text("Dependency review")
                     .font(.monogrove(size: 12, weight: .medium))
                     .foregroundStyle(theme.secondaryInk)
-                Spacer()
+                Spacer(minLength: 8)
+                QuietMenu(
+                    accessibilityLabel: "Sort by",
+                    options: ReviewOrder.allCases.map { (title: $0.title, value: $0) },
+                    selection: $order
+                )
             }
             .padding(.horizontal, MonogroveMetrics.Layout.edge)
             .frame(height: MonogroveMetrics.Layout.bandHeight)
@@ -274,6 +303,8 @@ private struct ReviewQueueColumn: View {
                 }
                 .padding(.bottom, 10)
             }
+            // A new order starts at the top of the list.
+            .id(order)
             Divider()
             footer
         }

@@ -459,10 +459,10 @@ final class StateTests: XCTestCase {
     func testAnEmptyFindingsListNamesTheProjectsItCannotSpeakFor() throws {
         let coordinator = AppCoordinator(client: nil)
         coordinator.workspace.snapshot = PreviewFixtures.reviewWorkspace
-        XCTAssertEqual(ReviewQueue(coordinator: coordinator).findingsCount, 2)
+        XCTAssertEqual(ReviewQueue(coordinator: coordinator, order: .severity).findingsCount, 2)
 
         coordinator.workspace.snapshot?.findings = []
-        let partial = ReviewQueue(coordinator: coordinator)
+        let partial = ReviewQueue(coordinator: coordinator, order: .severity)
         XCTAssertNil(partial.findingsCount)
         XCTAssertEqual(partial.emptyFindingsSummary, "None found in the 2 projects checked")
         XCTAssertEqual(partial.incompleteSummary, "Incomplete: 2 projects, 2 packages")
@@ -471,7 +471,7 @@ final class StateTests: XCTestCase {
             .init(project: "scaffold", status: "missing", reason: nil)
         ])
         XCTAssertEqual(
-            ReviewQueue(coordinator: coordinator).emptyFindingsSummary,
+            ReviewQueue(coordinator: coordinator, order: .severity).emptyFindingsSummary,
             "No project could be fully checked"
         )
 
@@ -479,15 +479,52 @@ final class StateTests: XCTestCase {
             .init(project: "scaffold", status: "checked", reason: nil)
         ])
         coordinator.workspace.snapshot?.advisoryChecks = [:]
-        XCTAssertEqual(ReviewQueue(coordinator: coordinator).findingsCount, 0)
+        XCTAssertEqual(ReviewQueue(coordinator: coordinator, order: .severity).findingsCount, 0)
 
         coordinator.workspace.snapshot?.advisoryChecks = [
             "lib": CheckOutcome(status: "failed", reason: nil, lastAttempt: nil, lastSuccess: nil, stale: false)
         ]
-        let unanswered = ReviewQueue(coordinator: coordinator)
+        let unanswered = ReviewQueue(coordinator: coordinator, order: .severity)
         XCTAssertNil(unanswered.findingsCount)
         XCTAssertEqual(unanswered.emptyFindingsSummary, "None found in the packages checked")
         XCTAssertEqual(unanswered.incompleteSummary, "1 package not checked")
+    }
+
+    func testTheReviewQueueSortsBySeverityOrByProjects() {
+        let check = CheckOutcome(status: "checked", reason: nil, lastAttempt: nil, lastSuccess: nil, stale: false)
+        func finding(_ package: String, _ severity: String, projects: Int) -> ReviewFinding {
+            ReviewFinding(
+                package: package, version: "1.0.0", severity: severity, advisories: [], fixedIn: [], installs: projects,
+                exposures: (0..<projects).map { Exposure(project: "project-\($0)", path: [], otherRoutes: 0) },
+                check: check
+            )
+        }
+        func release(_ package: String, projects: [String], deferred: [String] = []) -> ReleaseEvidence {
+            ReleaseEvidence(
+                reviewCandidate: true, package: package, version: "2.0.0", source: nil, publishedAt: nil, excerpt: nil,
+                qualifier: "", check: check, projects: projects, deferredProjects: deferred
+            )
+        }
+        let coordinator = AppCoordinator(client: nil)
+        coordinator.workspace.snapshot = PreviewFixtures.reviewWorkspace
+        coordinator.workspace.snapshot?.findings = [
+            finding("low-wide", "LOW", projects: 9),
+            finding("high-narrow", "HIGH", projects: 1),
+            finding("critical-narrow", "CRITICAL", projects: 1)
+        ]
+        coordinator.workspace.snapshot?.releases = [
+            release("deferred", projects: ["a", "b", "c"], deferred: ["a", "b", "c"]),
+            release("one", projects: ["a"]),
+            release("two", projects: ["a", "b"])
+        ]
+
+        let severity = ReviewQueue(coordinator: coordinator, order: .severity)
+        XCTAssertEqual(severity.findings.map(\.package), ["critical-narrow", "high-narrow", "low-wide"])
+        XCTAssertEqual(severity.releases.map(\.package), ["one", "two", "deferred"])
+
+        let projects = ReviewQueue(coordinator: coordinator, order: .projects)
+        XCTAssertEqual(projects.findings.map(\.package), ["low-wide", "critical-narrow", "high-narrow"])
+        XCTAssertEqual(projects.releases.map(\.package), ["two", "one", "deferred"])
     }
 
     func testChoosingAProjectUpdatesEveryFolderAboveIt() throws {

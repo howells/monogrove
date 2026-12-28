@@ -136,6 +136,50 @@ struct MonogroveTabs<Value: Hashable>: View {
     }
 }
 
+/// One choice from a list, shown as its current value and a chevron at the end of
+/// a sidebar header.
+struct QuietMenu<Value: Hashable>: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let accessibilityLabel: String
+    let options: [(title: String, value: Value)]
+    @Binding var selection: Value
+    /// Sets the first option apart, when it means "no filter".
+    var dividesFirst = false
+
+    private var title: String { options.first { $0.value == selection }?.title ?? "" }
+
+    var body: some View {
+        Menu {
+            Picker(accessibilityLabel, selection: $selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.title).tag(option.value)
+                    if dividesFirst, option.value == options.first?.value { Divider() }
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(MonogroveTypography.compactMedium)
+                    .foregroundStyle(theme.secondaryInk)
+                MonogroveIcon(name: "LucideChevronDown", size: 14)
+                    .foregroundStyle(theme.mutedSoft)
+                    .padding(.trailing, -MonogroveMetrics.Layout.chevronInset)
+            }
+            .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(title)
+    }
+}
+
 /// A small sentence-case tag for a row's state, such as "Deferred". Always
 /// neutral: colour in lists is reserved for the severity glyph.
 struct MonogroveChip: View {
