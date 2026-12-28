@@ -9,10 +9,10 @@ const INSTALL_COMMAND =
 
 const HEADLINE = "See what’s out of date in every project on your Mac";
 
-const RELEASE_FILENAME = "Monogrove-0.4.5.dmg";
+const RELEASE_FILENAME = "Monogrove-0.4.6.dmg";
 
 const RELEASE_LOCATION =
-  "https://github.com/howells/monogrove-releases/releases/download/v0.4.5/Monogrove-0.4.5.dmg";
+  "https://github.com/howells/monogrove-releases/releases/download/v0.4.6/Monogrove-0.4.6.dmg";
 
 const expectNoAxeViolations = async (page: Page) => {
   const results = await new AxeBuilder({ page }).analyze();
@@ -178,7 +178,7 @@ test.describe("content routes", () => {
       page.getByRole("heading", { level: 1, name: "Changelog." })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { level: 2, name: "0.4.5" })
+      page.getByRole("heading", { level: 2, name: "0.4.6" })
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /^Download 0\.4\.5/u })
