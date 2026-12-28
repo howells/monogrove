@@ -13,6 +13,9 @@ struct MonogroveApp: App {
         // header sits on. Registering a default floats them over the margin
         // and still gives way to anyone who chose "Always" in System Settings.
         UserDefaults.standard.register(defaults: ["AppleShowScrollBars": "WhenScrolling"])
+        // macOS thickens text as it draws it, about 15% more ink than the same
+        // words in a web page. The weights here are chosen without it.
+        UserDefaults.standard.register(defaults: ["AppleFontSmoothing": 0])
         Self.removeUnreachableWindowFrames(from: .standard)
     }
 

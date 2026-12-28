@@ -7,7 +7,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Where are your projects?")
-                .font(.monogrove(size: 24, weight: .semibold))
+                .font(.monogrove(size: 24, weight: .medium))
                 .foregroundStyle(theme.ink)
                 .padding(.bottom, 6)
             Text("Choose the folder containing your projects.")
@@ -69,7 +69,7 @@ private struct SuggestedRootRow: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 12)
                 Text("Scan")
-                    .font(MonogroveTypography.compactMedium)
+                    .font(MonogroveTypography.compact)
                     .foregroundStyle(theme.accentInk)
                 Image(systemName: "arrow.right")
                     .font(.monogrove(size: 10, weight: .semibold))

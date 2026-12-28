@@ -111,7 +111,7 @@ private struct TitlebarView: View {
                             )
                         Text("Rescan")
                     }
-                        .font(.monogrove(size: 12, weight: .medium))
+                        .font(MonogroveTypography.body)
                         .foregroundStyle(theme.secondaryInk)
                         .padding(.horizontal, MonogroveMetrics.Layout.outset)
                         .frame(minHeight: MonogroveMetrics.Control.standardHeight)
@@ -141,7 +141,6 @@ private struct TitlebarView: View {
                     set: { coordinator.prefersReview = $0 }
                 )
             )
-            .selectableOutset(.trailing)
         }
     }
 }
@@ -168,7 +167,7 @@ private struct LoadingView: View {
                 )
                 .accessibilityHidden(true)
             Text("Scanning your projects")
-                .font(.monogrove(size: 18, weight: .semibold))
+                .font(.monogrove(size: 18, weight: .medium))
             if let progress {
                 ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
                     .frame(width: 260)

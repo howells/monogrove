@@ -39,7 +39,7 @@ var (
 	// ErrAdvisoryAuthenticatedRegistry means a credential applies to the
 	// package's registry. The package name is treated as private even when the
 	// registry host is npm, because that credential may grant private access.
-	ErrAdvisoryAuthenticatedRegistry = errors.New("npm authentication is configured for the package registry")
+	ErrAdvisoryAuthenticatedRegistry = errors.New("you are signed in to the package registry, so the name may be private")
 
 	// ErrAdvisoryCustomRegistry means a package resolves outside the public,
 	// unauthenticated npm registry trust boundary.

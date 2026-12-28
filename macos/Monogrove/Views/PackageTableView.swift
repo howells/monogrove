@@ -147,20 +147,18 @@ private final class PackageTableCell: NSTableCellView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
     private let severityGlyph = SeverityGlyphView()
-    private let criticalIcon = NSImageView()
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
 
-        nameLabel.font = MonogroveAppKitTypography.packageName(selected: false)
+        nameLabel.font = MonogroveAppKitTypography.packageName
         nameLabel.lineBreakMode = .byTruncatingTail
         countLabel.font = MonogroveAppKitTypography.packageCount
         countLabel.textColor = MonogroveColors.muted
         countLabel.alignment = .right
-        criticalIcon.contentTintColor = AccessibleStatusColors.danger
 
-        for view in [nameLabel, countLabel, severityGlyph, criticalIcon] {
+        for view in [nameLabel, countLabel, severityGlyph] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -172,10 +170,7 @@ private final class PackageTableCell: NSTableCellView {
             severityGlyph.heightAnchor.constraint(equalToConstant: layout.iconColumn),
             nameLabel.leadingAnchor.constraint(equalTo: severityGlyph.trailingAnchor, constant: layout.iconGap),
             nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            criticalIcon.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: 5),
-            criticalIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            criticalIcon.widthAnchor.constraint(equalToConstant: 12),
-            countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: criticalIcon.trailingAnchor, constant: 6),
+            countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 6),
             countLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -layout.edge),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 28)
@@ -189,14 +184,10 @@ private final class PackageTableCell: NSTableCellView {
     func configure(with package: PackageSpread, selected: Bool) {
         nameLabel.stringValue = package.name
         countLabel.stringValue = "\(package.projectCount)"
-        nameLabel.font = MonogroveAppKitTypography.packageName(selected: selected)
         nameLabel.textColor = MonogroveColors.ink
         countLabel.textColor = selected ? MonogroveColors.ink2 : MonogroveColors.muted
         severityGlyph.level = package.worstSeverity.glyphLevel
         severityGlyph.tone = package.worstSeverity == .critical ? package.advisoryTone() : nil
-        let hasCritical = package.advisories?.contains { $0.severity.uppercased() == "CRITICAL" } == true
-        criticalIcon.image = hasCritical ? NSImage(named: "LucideShieldAlert") : nil
-        criticalIcon.isHidden = !hasCritical
         setAccessibilityElement(true)
         let projectsLabel = package.projectCount == 1 ? "1 project" : "\(package.projectCount) projects"
         let latestLabel = package.latestVersion.isEmpty ? "" : ", latest \(package.latestVersion)"

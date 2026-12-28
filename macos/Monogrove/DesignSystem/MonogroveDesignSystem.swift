@@ -64,7 +64,7 @@ enum MonogroveMetrics {
     }
 
     enum Control {
-        static let checkboxSize: CGFloat = 18
+        static let checkboxSize: CGFloat = 16
         static let compactHeight: CGFloat = 24
         static let standardHeight: CGFloat = 28
         static let minimumHitRegion: CGFloat = 24
@@ -74,12 +74,12 @@ enum MonogroveMetrics {
         static let statusDotSize: CGFloat = 6
     }
 
-    /// Review rows are taller, to leave room for exposure paths.
     enum Review {
         /// Room for an advisory ID on one line.
         static let minimumFactWidth: CGFloat = 160
-        static let pathRowHeight: CGFloat = 44
-        static let pathNodeHeight: CGFloat = 24
+        static let projectRowHeight: CGFloat = 30
+        /// The column of project names. What follows starts on one edge after it.
+        static let projectNameWidth: CGFloat = 240
     }
 
     enum Banner {
@@ -88,17 +88,17 @@ enum MonogroveMetrics {
     }
 }
 
+/// Text is regular. Medium marks titles, headings and headline facts, and nothing
+/// is heavier.
 enum MonogroveTypography {
-    static let detailTitle = Font.monogrove(size: 15, weight: .semibold)
-    static let sectionTitle = Font.monogrove(size: 13, weight: .semibold)
-    static let rowTitle = Font.monogrove(size: 12, weight: .semibold)
+    static let detailTitle = Font.monogrove(size: 15, weight: .medium)
+    static let sectionTitle = Font.monogrove(size: 13, weight: .medium)
+    static let heading = Font.monogrove(size: 12, weight: .medium)
     static let packageName = Font.monogrove(size: 12.5)
-    static let selectedPackageName = Font.monogrove(size: 12.5, weight: .medium)
     static let body = Font.monogrove(size: 12)
     static let metadata = Font.monogrove(size: 12)
     static let compact = Font.monogrove(size: 11.5)
-    static let compactMedium = Font.monogrove(size: 11.5, weight: .medium)
-    static let control = Font.monogrove(size: 11, weight: .medium)
+    static let control = Font.monogrove(size: 11)
     /// Versions are values, not code: tabular sans keeps columns aligned
     /// without the texture of a monospaced face.
     static let version = Font.monogrove(size: 12).monospacedDigit()
@@ -109,9 +109,7 @@ enum MonogroveTypography {
 
 @MainActor
 enum MonogroveAppKitTypography {
-    static func packageName(selected: Bool) -> NSFont {
-        .systemFont(ofSize: 12.5, weight: selected ? .medium : .regular)
-    }
+    static let packageName = NSFont.systemFont(ofSize: 12.5, weight: .regular)
 
     static let packageCount = NSFont.monospacedDigitSystemFont(
         ofSize: 11.5,

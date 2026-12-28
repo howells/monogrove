@@ -216,19 +216,22 @@ private struct PackageNotices: View {
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .frame(height: MonogroveMetrics.Layout.bandHeight)
-        .background(theme.secondarySurface.opacity(0.65))
     }
 
     private func advisoryButton(_ advisory: AdvisoryRef) -> some View {
         Button {
             open(advisory)
         } label: {
-            Label(
-                "\(advisory.id) · \(AdvisoryLevel(advisory.severity).title)",
-                systemImage: "exclamationmark.shield"
-            )
-            .font(MonogroveTypography.compactMedium)
-            .foregroundStyle(theme.severity(.critical))
+            let level = AdvisoryLevel(advisory.severity)
+            HStack(spacing: 5) {
+                SeverityGlyph(level: level.glyphLevel, tone: level.palette)
+                Text(level.title)
+                    .font(MonogroveTypography.compact)
+                    .foregroundStyle(theme.secondaryInk)
+                Text(advisory.id)
+                    .font(MonogroveTypography.compactVersion)
+                    .foregroundStyle(theme.muted)
+            }
             .lineLimit(1)
         }
         .buttonStyle(.plain)
@@ -249,7 +252,7 @@ private struct PackageNotices: View {
                     .font(MonogroveTypography.compactVersion)
                     .foregroundStyle(theme.muted)
             }
-            .font(MonogroveTypography.compactMedium)
+            .font(MonogroveTypography.compact)
             .foregroundStyle(theme.secondaryInk)
             .lineLimit(1)
         }
@@ -268,19 +271,19 @@ private struct PackageNotices: View {
                     .foregroundStyle(theme.severityGraphic(.major))
                 Text("Not fully checked in \(checks.count) project\(checks.count == 1 ? "" : "s")")
             }
-            .font(MonogroveTypography.compactMedium)
-            .foregroundStyle(theme.severity(.major))
+            .font(MonogroveTypography.compact)
+            .foregroundStyle(theme.secondaryInk)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showsChecks, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Incomplete checks")
-                    .font(.monogrove(size: 12, weight: .medium))
+                    .font(MonogroveTypography.heading)
                     .foregroundStyle(theme.ink)
                 ForEach(Array(checks.enumerated()), id: \.offset) { _, check in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(check.project)
-                            .font(MonogroveTypography.compactMedium)
+                            .font(MonogroveTypography.compact)
                             .foregroundStyle(theme.ink)
                         if check.registry.status != "checked" {
                             Text("Registry: \(check.registry.reason ?? check.registry.status)")
@@ -301,7 +304,7 @@ private struct PackageNotices: View {
     private func guidance(_ item: DependencyGuidance) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "lightbulb")
-                .foregroundStyle(theme.severity(.patch))
+                .foregroundStyle(theme.mutedSoft)
             Text(item.title)
                 .lineLimit(1)
             IconActionButton(
@@ -311,7 +314,7 @@ private struct PackageNotices: View {
                 coordinator.dismissGuidance(item.id)
             }
         }
-        .font(MonogroveTypography.compactMedium)
+        .font(MonogroveTypography.compact)
         .help(item.recommendation)
     }
 

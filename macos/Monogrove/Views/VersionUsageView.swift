@@ -107,7 +107,7 @@ private struct VersionDistributionRow: View {
             if usage.source != "lockfile" {
                 Text("range")
                     .font(MonogroveTypography.compact)
-                    .foregroundStyle(theme.mutedSoft)
+                    .foregroundStyle(theme.muted)
                     .help("Read from package.json; no lockfile entry was found.")
             }
         }

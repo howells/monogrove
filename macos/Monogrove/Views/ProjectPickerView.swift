@@ -488,7 +488,7 @@ private final class ProjectNodeCell: NSTableCellView {
     ) {
         label.stringValue = node.title
         label.font = node.projectName == nil
-            ? .systemFont(ofSize: 13.5, weight: .semibold)
+            ? .systemFont(ofSize: 13.5, weight: .medium)
             : .systemFont(ofSize: 13.5)
         checkbox.allowsMixedState = !node.children.isEmpty
         checkbox.state = state

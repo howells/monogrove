@@ -20,7 +20,7 @@ final class VisualBaselineRecorderTests: XCTestCase {
         for width in [1_280, 1_040] {
             for appearance in [ColorScheme.light, .dark] {
                 for fixture in [
-                    "onboarding", "loading", "workspace", "plan", "progress", "result", "error"
+                    "onboarding", "loading", "workspace", "review", "plan", "progress", "result", "error"
                 ] {
                     let image = render(fixture: fixture, width: width, appearance: appearance)
                     guard let data = image.pngData else {

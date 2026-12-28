@@ -16,32 +16,8 @@ extension Font {
     }
 }
 
-enum AccessibleStatusColors {
-    static let success = dynamic(
-        light: NSColor(srgbRed: 0.00, green: 0.34, blue: 0.16, alpha: 1),
-        dark: NSColor(srgbRed: 0.48, green: 0.88, blue: 0.58, alpha: 1)
-    )
-    static let warning = dynamic(
-        light: NSColor(srgbRed: 0.48, green: 0.25, blue: 0.00, alpha: 1),
-        dark: NSColor(srgbRed: 1.00, green: 0.72, blue: 0.34, alpha: 1)
-    )
-    static let minor = dynamic(
-        light: NSColor(srgbRed: 0.40, green: 0.29, blue: 0.00, alpha: 1),
-        dark: NSColor(srgbRed: 1.00, green: 0.84, blue: 0.38, alpha: 1)
-    )
-    static let danger = dynamic(
-        light: NSColor(srgbRed: 0.62, green: 0.00, blue: 0.04, alpha: 1),
-        dark: NSColor(srgbRed: 1.00, green: 0.48, blue: 0.48, alpha: 1)
-    )
-
-    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
-        MonogroveColors.dynamic(light: light, dark: dark)
-    }
-}
-
-/// Saturated status colours for graphics such as six-point dots, distribution bars
-/// and selection chips. Text uses `AccessibleStatusColors`, whose darker light-mode
-/// values meet contrast requirements.
+/// Status colours, for icons, dots and bars only. The words beside them stay in
+/// ink, so a screen of findings reads as text with a few marked places.
 enum StatusGraphicColors {
     static let success = dynamic(
         light: MonogroveColors.rgb(0x008A57),
@@ -82,24 +58,27 @@ enum MonogroveColors {
         }
     }
 
-    static let canvas = dynamic(light: rgb(0xF7F6F3), dark: rgb(0x202126))
-    static let surface = dynamic(light: rgb(0xFFFFFF), dark: rgb(0x2B2C32))
-    static let surface2 = dynamic(light: rgb(0xF8F8F6), dark: rgb(0x24252A))
-    static let hover = dynamic(light: rgb(0xF1F0ED), dark: rgb(0x33343B))
+    // Every grey is neutral, like the Mac's own window chrome. A warm or cool cast
+    // makes the window look foreign beside its neighbours.
+    static let canvas = dynamic(light: rgb(0xF2F2F2), dark: rgb(0x212121))
+    static let surface = dynamic(light: rgb(0xFFFFFF), dark: rgb(0x292929))
+    static let surface2 = dynamic(light: rgb(0xF2F2F2), dark: rgb(0x212121))
+    static let hover = dynamic(light: rgb(0xEAEAEA), dark: rgb(0x303030))
     /// A selected row: one step firmer than hover, still neutral, so colour
     /// stays reserved for state.
-    static let selection = dynamic(light: rgb(0xE9E7E2), dark: rgb(0x3A3B43))
-    /// The chosen one of a few controls. It has no row around it to help, so it
-    /// is a step firmer than a selected row.
-    static let selectedControl = dynamic(light: rgb(0xDDDAD3), dark: rgb(0x4B4C56))
+    static let selection = dynamic(light: rgb(0xE2E2E2), dark: rgb(0x383838))
+    /// The groove a set of tabs sits in, and the raised tab that is chosen.
+    static let tabTrack = dynamic(light: rgb(0xE4E4E4), dark: rgb(0x323232))
+    static let raisedTab = dynamic(light: rgb(0xFDFDFD), dark: rgb(0x4A4A4A))
     /// The outline of an empty control, at least 3:1 on every surface.
-    static let controlOutline = dynamic(light: rgb(0x85878E), dark: rgb(0x8E9099))
-    static let line = dynamic(light: rgb(0xE6E4DF), dark: rgb(0x3C3D44))
-    static let lineStrong = dynamic(light: rgb(0xCECBC4), dark: rgb(0x565861))
-    static let ink = dynamic(light: rgb(0x24252B), dark: rgb(0xF2F2F4))
-    static let ink2 = dynamic(light: rgb(0x4B4C53), dark: rgb(0xD6D7DB))
-    static let muted = dynamic(light: rgb(0x777980), dark: rgb(0xA2A4AC))
-    static let mutedSoft = dynamic(light: rgb(0xA5A6AB), dark: rgb(0x7A7C85))
+    static let controlOutline = dynamic(light: rgb(0x868686), dark: rgb(0x929292))
+    static let line = dynamic(light: rgb(0xE4E4E4), dark: rgb(0x383838))
+    static let lineStrong = dynamic(light: rgb(0xCFCFCF), dark: rgb(0x555555))
+    static let ink = dynamic(light: rgb(0x303030), dark: rgb(0xE8E8E8))
+    static let ink2 = dynamic(light: rgb(0x484848), dark: rgb(0xCFCFCF))
+    static let muted = dynamic(light: rgb(0x686868), dark: rgb(0xA3A3A3))
+    /// For icons and other marks. Too light for text.
+    static let mutedSoft = dynamic(light: rgb(0x8C8C8C), dark: rgb(0x858585))
     /// One slate accent, shared with the terminal UI, for the primary action,
     /// checked targets and selected distribution. Everything else is neutral.
     static let accent = dynamic(light: rgb(0x2F5F82), dark: rgb(0x8FAECB))
@@ -120,7 +99,8 @@ final class MonogroveTheme {
     let secondarySurface = Color(nsColor: MonogroveColors.surface2)
     let hover = Color(nsColor: MonogroveColors.hover)
     let selection = Color(nsColor: MonogroveColors.selection)
-    let selectedControl = Color(nsColor: MonogroveColors.selectedControl)
+    let tabTrack = Color(nsColor: MonogroveColors.tabTrack)
+    let raisedTab = Color(nsColor: MonogroveColors.raisedTab)
     let controlOutline = Color(nsColor: MonogroveColors.controlOutline)
     let line = Color(nsColor: MonogroveColors.line)
     let lineStrong = Color(nsColor: MonogroveColors.lineStrong)
@@ -132,17 +112,6 @@ final class MonogroveTheme {
     let accentSoft = Color(nsColor: MonogroveColors.accentSoft)
     let accentInk = Color(nsColor: MonogroveColors.accentInk)
     let onAccent = Color(nsColor: MonogroveColors.onAccent)
-
-    func severity(_ severity: Severity, increasedContrast: Bool = false) -> Color {
-        switch severity {
-        case .current: increasedContrast ? .primary : .secondary
-        case .patch: Color(nsColor: AccessibleStatusColors.success)
-        case .minor: Color(nsColor: AccessibleStatusColors.minor)
-        case .major: Color(nsColor: AccessibleStatusColors.warning)
-        case .critical: Color(nsColor: AccessibleStatusColors.danger)
-        case .unknown: .secondary
-        }
-    }
 
     func severityGraphic(_ severity: Severity) -> Color {
         switch severity {

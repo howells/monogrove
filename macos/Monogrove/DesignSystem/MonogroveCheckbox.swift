@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 /// The one checkbox, shared by SwiftUI rows and AppKit cells. Points are in an
-/// 18-point box with the origin at the top left.
+/// 16-point box with the origin at the top left.
 private enum CheckboxArt {
     static let size = MonogroveMetrics.Control.checkboxSize
-    static let radius: CGFloat = 5
-    static let strokeWidth: CGFloat = 1.6
-    static let tick = [CGPoint(x: 5.6, y: 9.3), CGPoint(x: 8, y: 11.7), CGPoint(x: 12.4, y: 6.5)]
-    static let dash = [CGPoint(x: 5.8, y: 9), CGPoint(x: 12.2, y: 9)]
+    static let radius: CGFloat = 4
+    static let strokeWidth: CGFloat = 1.5
+    static let tick = [CGPoint(x: 4.9, y: 8.3), CGPoint(x: 7.1, y: 10.5), CGPoint(x: 11.1, y: 5.8)]
+    static let dash = [CGPoint(x: 5.1, y: 8), CGPoint(x: 10.9, y: 8)]
 }
 
 struct MonogroveCheckbox: View {

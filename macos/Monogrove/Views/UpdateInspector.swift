@@ -25,14 +25,19 @@ struct UpdateInspector: View {
             }
             if let error = coordinator.update.errorMessage {
                 Divider()
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .labelStyle(IconColumnLabelStyle())
-                    .font(.monogrove(size: 11.5))
-                    .foregroundStyle(theme.severity(.critical))
-                    .padding(.horizontal, MonogroveMetrics.Layout.edge)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Layout.footerHeight, alignment: .leading)
-                    .accessibilityLabel("Update error: \(error)")
+                Label {
+                    Text(error)
+                        .foregroundStyle(theme.ink)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(theme.severityGraphic(.critical))
+                }
+                .labelStyle(IconColumnLabelStyle())
+                .font(.monogrove(size: 11.5))
+                .padding(.horizontal, MonogroveMetrics.Layout.edge)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Layout.footerHeight, alignment: .leading)
+                .accessibilityLabel("Update error: \(error)")
             }
         }
         .background(theme.secondarySurface)
@@ -44,7 +49,7 @@ struct UpdateInspector: View {
     private var inspectorHeader: some View {
         HStack(spacing: 8) {
             Text("Update plan")
-                .font(.monogrove(size: 12, weight: .medium))
+                .font(MonogroveTypography.heading)
                 .foregroundStyle(theme.secondaryInk)
             Spacer()
             MonogroveTabs(
@@ -63,7 +68,6 @@ struct UpdateInspector: View {
                 )
             )
             .accessibilityHint("Chooses how far to update each package.")
-            .selectableOutset(.trailing)
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .frame(height: MonogroveMetrics.Layout.bandHeight)
@@ -90,7 +94,7 @@ private struct EmptyPlanView: View {
                     }
                 } label: {
                     Label("Dry run all updates", systemImage: "square.stack.3d.up")
-                        .font(.monogrove(size: 12, weight: .medium))
+                        .font(MonogroveTypography.body)
                 }
                 .buttonStyle(MonogroveButtonStyle())
                 .disabled(coordinator.update.isPlanning)
@@ -140,10 +144,9 @@ private struct UpdatePlanView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(plan.projects) { target in
                         PlanTargetRow(target: target, showsPackage: !isSinglePackage)
-                        Divider()
-                            .padding(.horizontal, MonogroveMetrics.Layout.edge)
                     }
                 }
+                .padding(.vertical, MonogroveMetrics.Layout.listInset)
             }
             .background(theme.surface)
             Divider()
@@ -196,7 +199,7 @@ private struct UpdatePlanView: View {
 }
 
 /// One target in a dry-run plan: where it lands, the exact command, and the
-/// version move. Rows are ruled, not boxed, so a long plan reads as one list.
+/// version move. Space alone separates the rows.
 private struct PlanTargetRow: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -211,7 +214,7 @@ private struct PlanTargetRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(MonogroveTypography.rowTitle)
+                    .font(MonogroveTypography.body)
                     .foregroundStyle(theme.ink)
                 if showsPackage, target.package != nil {
                     Text(target.project)
@@ -255,6 +258,8 @@ private struct PlanTargetRow: View {
 }
 
 private struct UpdateProgressView: View {
+    @Environment(MonogroveTheme.self) private var theme
+
     let progress: UpdateProgress?
 
     var body: some View {
@@ -265,17 +270,17 @@ private struct UpdateProgressView: View {
             )
             .frame(maxWidth: 240)
             Text("Running update")
-                .font(.monogrove(size: 16, weight: .semibold))
+                .font(.monogrove(size: 16, weight: .medium))
             if let progress {
                 Text("\(progress.done) of \(progress.total)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                 if let current = progress.current {
                     Text(current.project)
                         .font(MonogroveTypography.compact)
                 }
             } else {
                 Text("Starting package manager…")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -307,10 +312,10 @@ private struct UpdateResultView: View {
                     )
                     .labelStyle(IconColumnLabelStyle())
                     .imageScale(.small)
-                    .font(.monogrove(size: 15, weight: .semibold))
+                    .font(MonogroveTypography.detailTitle)
                     Text("\(result.updated) of \(ReviewFormat.count(result.count, "update")) applied.")
                         .font(.monogrove(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                         .padding(.leading, MonogroveMetrics.Layout.iconColumn + MonogroveMetrics.Layout.iconGap)
                 }
                 Spacer(minLength: 0)
@@ -333,7 +338,6 @@ private struct UpdateResultView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.severityGraphic(.major).opacity(0.10))
                 Divider()
             }
             if result.projects.contains(where: { $0.observed != nil || $0.changedFiles != nil }) {
@@ -352,13 +356,13 @@ private struct UpdateResultView: View {
                             .accessibilityLabel(target.success == true ? "Succeeded" : "Failed")
                         VStack(alignment: .leading, spacing: 5) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(target.project).font(.monogrove(size: 12, weight: .semibold))
+                                Text(target.project).font(MonogroveTypography.body)
                                 if let error = target.error {
-                                    Text(error).font(.monogrove(size: 11)).foregroundStyle(.secondary)
+                                    Text(error).font(.monogrove(size: 11)).foregroundStyle(theme.muted)
                                 }
                                 if target.outcomeUnknown == true {
                                     Text("Outcome unknown")
-                                        .font(.monogrove(size: 10.5, weight: .semibold))
+                                        .font(.monogrove(size: 10.5))
                                 } else if target.mutationApplied == true, target.success != true {
                                     Text("Dependency files changed before the command failed. Review the changed files.")
                                         .font(.monogrove(size: 10.5))
@@ -383,7 +387,7 @@ private struct UpdateResultView: View {
                                         : "Command output was truncated."
                                 )
                                 .font(.monogrove(size: 10.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.muted)
                             }
                         }
                     }
@@ -391,8 +395,6 @@ private struct UpdateResultView: View {
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .contain)
-                    Divider()
-                        .padding(.horizontal, MonogroveMetrics.Layout.edge - MonogroveMetrics.Layout.outset)
                 }
                 .monogroveListRow()
             }
@@ -405,8 +407,8 @@ private struct UpdateResultView: View {
     }
 }
 
-/// A compact amber band for anything in the plan or result that the user should
-/// weigh before running it. It matches the lifecycle-script notice.
+/// One line for anything in the plan or result that the user should weigh before
+/// running it. `tone` colours only the icon.
 private struct InspectorNotice: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -422,7 +424,7 @@ private struct InspectorNotice: View {
                 .foregroundStyle(tone == .unknown ? theme.mutedSoft : theme.severityGraphic(tone))
             Text(text)
                 .font(.monogrove(size: 11.5))
-                .foregroundStyle(tone == .unknown ? theme.muted : theme.severity(tone))
+                .foregroundStyle(tone == .unknown ? theme.muted : theme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -494,12 +496,14 @@ private struct TargetEvidence: View {
                 observation(observed)
             }
             if let securityPackage = target.securityPackage, let verified = target.securityVerified {
-                Label(
-                    verified ? "\(securityPackage) security fix verified" : "\(securityPackage) security fix not verified",
-                    systemImage: verified ? "checkmark.shield" : "exclamationmark.shield"
-                )
-                .font(.monogrove(size: 11, weight: .medium))
-                .foregroundStyle(verified ? theme.severity(.patch) : theme.severity(.critical))
+                Label {
+                    Text(verified ? "\(securityPackage) security fix verified" : "\(securityPackage) security fix not verified")
+                        .foregroundStyle(theme.ink)
+                } icon: {
+                    Image(systemName: verified ? "checkmark.shield" : "exclamationmark.shield")
+                        .foregroundStyle(theme.severityGraphic(verified ? .patch : .critical))
+                }
+                .font(.monogrove(size: 11))
                 ForEach(Array((target.securityObserved ?? []).enumerated()), id: \.offset) { _, observed in
                     observation(observed)
                 }
@@ -513,7 +517,6 @@ private struct TargetEvidence: View {
                 Text(observed.project)
                 Text(observed.version)
                     .font(MonogroveTypography.compactVersion)
-                Text("·").foregroundStyle(theme.mutedSoft)
                 Text("security \(observed.advisoryStatus)")
             }
             .font(.monogrove(size: 11))
@@ -522,7 +525,7 @@ private struct TargetEvidence: View {
             if let remaining = observed.remainingAdvisories, !remaining.isEmpty {
                 Text("Remaining \(Text(remaining.joined(separator: ", ")).font(.monogrove(size: 10.5, design: .monospaced)))")
                     .font(.monogrove(size: 10.5))
-                    .foregroundStyle(theme.severity(.critical))
+                    .foregroundStyle(theme.ink)
                     .textSelection(.enabled)
             }
         }

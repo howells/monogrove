@@ -936,17 +936,18 @@ func TestNewSnapshotIncludesAdvisoryErrorDetails(t *testing.T) {
 
 	snapshot := NewSnapshot(result, nil)
 
-	if snapshot.AdvisoryErrors != 3 {
-		t.Fatalf("AdvisoryErrors = %d, want 3", snapshot.AdvisoryErrors)
+	// The skipped package is not a failure.
+	if snapshot.AdvisoryErrors != 2 {
+		t.Fatalf("AdvisoryErrors = %d, want 2", snapshot.AdvisoryErrors)
 	}
-	if len(snapshot.AdvisoryErrorList) != 3 {
-		t.Fatalf("AdvisoryErrorList length = %d, want 3", len(snapshot.AdvisoryErrorList))
+	if len(snapshot.AdvisoryErrorList) != 2 {
+		t.Fatalf("AdvisoryErrorList length = %d, want 2", len(snapshot.AdvisoryErrorList))
 	}
 	if snapshot.AdvisoryErrorList[0].Package != "a-private" {
 		t.Fatalf("first advisory error package = %q, want sorted a-private", snapshot.AdvisoryErrorList[0].Package)
 	}
-	if snapshot.AdvisoryErrorList[1].Package != "m-authenticated" {
-		t.Fatalf("second advisory error package = %q, want sorted m-authenticated", snapshot.AdvisoryErrorList[1].Package)
+	if snapshot.AdvisoryErrorList[1].Package != "z-private" {
+		t.Fatalf("second advisory error package = %q, want sorted z-private", snapshot.AdvisoryErrorList[1].Package)
 	}
 }
 

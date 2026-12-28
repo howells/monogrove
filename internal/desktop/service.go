@@ -1151,25 +1151,19 @@ func NewSnapshot(result *groveapp.LoadResult, projectFilter []string) *Snapshot 
 		return registryErrors[i].Package < registryErrors[j].Package
 	})
 
-	// The native snapshot predates the distinction between a failed advisory
-	// request and an intentional privacy skip. Keep its wire contract stable by
-	// exposing both as "not checked" details; the reason tells the UI which case
-	// occurred, while CLI/TUI presentation can label them separately.
-	advisoryErrors := make([]RegistryError, 0, len(result.AdvisoryErrors)+len(result.AdvisorySkips))
-	appendAdvisoryDetails := func(entries map[string]error, fallback string) {
-		for packageName, err := range entries {
-			reason := fallback
-			if err != nil {
-				reason = err.Error()
-			}
-			advisoryErrors = append(advisoryErrors, RegistryError{
-				Package: packageName,
-				Reason:  reason,
-			})
+	// Packages held back on purpose are not failures. AdvisoryChecks lists them as
+	// skipped, with the reason.
+	advisoryErrors := make([]RegistryError, 0, len(result.AdvisoryErrors))
+	for packageName, err := range result.AdvisoryErrors {
+		reason := "unknown advisory error"
+		if err != nil {
+			reason = err.Error()
 		}
+		advisoryErrors = append(advisoryErrors, RegistryError{
+			Package: packageName,
+			Reason:  reason,
+		})
 	}
-	appendAdvisoryDetails(result.AdvisoryErrors, "unknown advisory error")
-	appendAdvisoryDetails(result.AdvisorySkips, "skipped to keep private package names private")
 	sort.Slice(advisoryErrors, func(i, j int) bool {
 		return advisoryErrors[i].Package < advisoryErrors[j].Package
 	})

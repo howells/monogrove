@@ -93,7 +93,7 @@ func TestWriteLoadDiagnosticsSeparatesPrivacySkipsFromFailures(t *testing.T) {
 		"Warning: 1 package could not be checked against the registry.",
 		"Warning: 1 security lookup failed.",
 		"Notice: 4 packages were not sent to OSV.dev for security checks",
-		"2: npm authentication is configured for the package registry",
+		"2: you are signed in to the package registry, so the name may be private",
 		"1: the package registry is not the public npm registry",
 		"1: skipped to keep private package names private",
 	} {

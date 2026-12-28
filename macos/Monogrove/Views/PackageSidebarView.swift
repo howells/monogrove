@@ -40,7 +40,7 @@ private struct WorkspaceRootButton: View {
                 MonogroveIcon(name: "LucideFolder", size: 14)
                     .foregroundStyle(theme.mutedSoft)
                 Text(coordinator.workspace.snapshot.map { ($0.rootDir as NSString).abbreviatingWithTildeInPath } ?? "~/Sites")
-                    .font(MonogroveTypography.compactMedium)
+                    .font(MonogroveTypography.compact)
                     .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -84,7 +84,6 @@ private struct PackageFilterBar: View {
                     set: { coordinator.setShowOnlyOutdated($0) }
                 )
             )
-            .selectableOutset(.leading)
             Spacer(minLength: 8)
             QuietMenu(
                 accessibilityLabel: "Filter packages by severity",
@@ -115,7 +114,6 @@ private struct PackageSummary: View {
                     + stats.majorCount
                     + stats.criticalCount
                 Text("\(outdated) outdated")
-                    .fontWeight(.medium)
                     .foregroundStyle(theme.secondaryInk)
                 Spacer()
                 Text("\(stats.uniqueDependencies) total")

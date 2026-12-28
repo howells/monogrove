@@ -184,29 +184,30 @@ final class ProtocolAndSafetyTests: XCTestCase {
         XCTAssertEqual(target.outcomeUnknown, false)
     }
 
-    func testSemanticStatusColorsMeetTextContrastInLightAndDarkAppearances() throws {
-        let colors = [
-            AccessibleStatusColors.success,
-            AccessibleStatusColors.warning,
-            AccessibleStatusColors.minor,
-            AccessibleStatusColors.danger
+    func testTextColorsMeetContrastInLightAndDarkAppearances() throws {
+        // Muted text turns to secondary ink on a selected row and on the tab groove.
+        let backgrounds: [(name: String, background: NSColor, text: [NSColor])] = [
+            ("surface", MonogroveColors.surface, [MonogroveColors.ink, MonogroveColors.ink2, MonogroveColors.muted]),
+            ("surface2", MonogroveColors.surface2, [MonogroveColors.ink, MonogroveColors.ink2, MonogroveColors.muted]),
+            ("hover", MonogroveColors.hover, [MonogroveColors.ink, MonogroveColors.ink2, MonogroveColors.muted]),
+            ("selection", MonogroveColors.selection, [MonogroveColors.ink, MonogroveColors.ink2]),
+            ("tabTrack", MonogroveColors.tabTrack, [MonogroveColors.ink, MonogroveColors.ink2]),
+            ("raisedTab", MonogroveColors.raisedTab, [MonogroveColors.ink])
         ]
         for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
             appearance.performAsCurrentDrawingAppearance {
-                guard let background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) else {
-                    return XCTFail("Could not resolve the window background color")
-                }
-                for color in colors {
-                    guard let foreground = color.usingColorSpace(.sRGB) else {
-                        XCTFail("Could not resolve \(color)")
-                        continue
+                for (name, background, text) in backgrounds {
+                    for (index, color) in text.enumerated() {
+                        guard let foreground = color.usingColorSpace(.sRGB), let behind = background.usingColorSpace(.sRGB) else {
+                            XCTFail("Could not resolve the colours for \(name)")
+                            continue
+                        }
+                        XCTAssertGreaterThanOrEqual(
+                            contrastRatio(foreground, behind), 4.5,
+                            "Text \(index) on \(name) failed WCAG contrast in \(appearanceName.rawValue)"
+                        )
                     }
-                    XCTAssertGreaterThanOrEqual(
-                        contrastRatio(foreground, background),
-                        4.5,
-                        "\(color) failed WCAG text contrast in \(appearanceName.rawValue)"
-                    )
                 }
             }
         }

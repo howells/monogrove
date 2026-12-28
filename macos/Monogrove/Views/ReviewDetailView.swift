@@ -3,8 +3,8 @@ import SwiftUI
 /// The detail column of the dependency review.
 ///
 /// Every item opens the same way: a 40-point header with the decision's actions, a
-/// band of facts divided by rules, then the evidence, where the user selects
-/// projects.
+/// band of facts, then the evidence, where the user selects projects. Space does
+/// the separating; the only rule is under the header.
 struct ReviewDetailColumn: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -155,8 +155,6 @@ private struct ReviewDetailLayout<Title: View, Actions: View, Facts: View, Conte
             .padding(.horizontal, MonogroveMetrics.Layout.edge)
             Divider()
             FactBand { facts }
-                .background(theme.secondarySurface.opacity(0.65))
-            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     content
@@ -170,11 +168,9 @@ private struct ReviewDetailLayout<Title: View, Actions: View, Facts: View, Conte
     }
 }
 
-/// Facts in equal columns divided by rules, or in two rows of two where the
-/// columns would be too narrow to read.
+/// Facts in equal columns, or in two rows of two where the columns would be too
+/// narrow to read.
 private struct FactBand<Content: View>: View {
-    @Environment(MonogroveTheme.self) private var theme
-
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -183,7 +179,6 @@ private struct FactBand<Content: View>: View {
                 row(facts[...])
                 VStack(spacing: 0) {
                     row(facts.prefix(2))
-                    Divider()
                     row(facts.dropFirst(2))
                 }
             }
@@ -195,24 +190,18 @@ private struct FactBand<Content: View>: View {
             ForEach(facts) { fact in
                 fact
                     .frame(minWidth: MonogroveMetrics.Review.minimumFactWidth, maxWidth: .infinity)
-                    .overlay(alignment: .leading) {
-                        if fact.id != facts.first?.id {
-                            Rectangle().fill(theme.line).frame(width: 1).padding(.vertical, 12)
-                        }
-                    }
             }
         }
         .frame(height: MonogroveMetrics.Layout.doubleBandHeight)
     }
 }
 
-/// One measured fact: a quiet label, a 15-point value and an optional note.
+/// One measured fact: a quiet label, its value and an optional note.
 private struct Fact<Value: View>: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let label: String
     var note: String?
-    var noteColor: Color?
     @ViewBuilder let value: Value
 
     var body: some View {
@@ -221,7 +210,7 @@ private struct Fact<Value: View>: View {
                 .font(MonogroveTypography.compact)
                 .foregroundStyle(theme.muted)
             value
-                .font(MonogroveTypography.detailTitle)
+                .font(MonogroveTypography.sectionTitle)
                 .monospacedDigit()
                 .foregroundStyle(theme.ink)
                 .lineLimit(1)
@@ -230,7 +219,7 @@ private struct Fact<Value: View>: View {
             Text(note ?? " ")
                     .font(MonogroveTypography.compact)
                     .monospacedDigit()
-                    .foregroundStyle(noteColor ?? theme.muted)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
         }
         .padding(.leading, MonogroveMetrics.Layout.edge)
@@ -304,7 +293,7 @@ private struct LevelLabel: View {
             SeverityGlyph(level: level.glyphLevel, tone: level.palette)
             Text(level.title)
         }
-        .font(MonogroveTypography.compactMedium)
+        .font(MonogroveTypography.compact)
         .foregroundStyle(theme.secondaryInk)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(level.title) severity")
@@ -343,7 +332,7 @@ private struct ReviewSectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(title)
-                .font(.monogrove(size: 12, weight: .medium))
+                .font(MonogroveTypography.heading)
                 .foregroundStyle(theme.secondaryInk)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -378,14 +367,13 @@ private struct SelectionSummary: View {
             selection = all ? [] : Set(total)
         }
         .buttonStyle(.plain)
-        .font(MonogroveTypography.compactMedium)
+        .font(MonogroveTypography.compact)
         .foregroundStyle(theme.accentInk)
     }
 }
 
 /// A selectable project row: checkbox, then whatever evidence the item has
-/// for that project. Rows divide with rules and carry the blue selection rail
-/// used by the project-target grid.
+/// for that project.
 private struct SelectableRow<Content: View>: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -401,7 +389,7 @@ private struct SelectableRow<Content: View>: View {
                 content
             }
             .padding(.horizontal, MonogroveMetrics.Layout.outset)
-            .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Review.pathRowHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Review.projectRowHeight, alignment: .leading)
             .monogroveHoverSurface(cornerRadius: MonogroveMetrics.Control.standardRadius)
             .contentShape(Rectangle())
         }
@@ -414,106 +402,61 @@ private struct SelectableRow<Content: View>: View {
     }
 }
 
-/// Rows divided by rules. Lazy, because a finding can reach hundreds of projects.
-private struct RuledList<Item: Identifiable, Row: View>: View {
-    @Environment(MonogroveTheme.self) private var theme
-
+/// Rows separated by space. Lazy, because a finding can reach hundreds of projects.
+private struct ReviewList<Item: Identifiable, Row: View>: View {
     let items: [Item]
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
-        LazyVStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                VStack(spacing: 0) {
-                    if index > 0 {
-                        Rectangle().fill(theme.line).frame(height: 1)
-                    }
-                    row(item)
-                }
-            }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { row($0) }
         }
-        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
     }
 }
 
 // MARK: - Finding
 
-/// Draws how a vulnerable package reaches a project, from the project root to the
-/// affected package.
-private struct ExposurePath: View {
+/// A project and the packages between it and the affected one. The affected package
+/// is the page's title, so the route stops short of it.
+private struct ExposureRoute: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let project: String
+    /// The helper's path runs from the project's direct dependency to the affected
+    /// package, each step as `name@version`.
     let path: [String]
-    let version: String
-    let level: AdvisoryLevel
 
-    /// The helper's path runs from the project's direct dependency to the
-    /// affected instance, each step as `name@version`. Everything before the
-    /// leaf is drawn between the project and the leaf; long chains keep their
-    /// first hop and collapse the rest so the leaf never leaves the screen.
-    private var middle: [String] {
-        let inner = path.dropLast().map(DependencyPathStep.name)
-        guard inner.count > 2 else { return inner }
-        return [inner[0], "+\(inner.count - 1)"]
+    /// Long routes keep their first step and count the rest.
+    private var steps: [String] {
+        let steps = path.dropLast().map(DependencyPathStep.name)
+        return steps.count > 2 ? [steps[0], "+\(steps.count - 1)"] : steps
     }
-
 
     var body: some View {
-        HStack(spacing: 0) {
-            node {
-                MonogroveIcon(name: "LucideFolder", size: 11)
-                    .foregroundStyle(theme.mutedSoft)
-                Text(project)
-                    .foregroundStyle(theme.ink)
-            }
-            ForEach(Array(middle.enumerated()), id: \.offset) { _, name in
-                connector
-                node {
-                    Text(name).foregroundStyle(theme.secondaryInk)
+        HStack(spacing: 12) {
+            Text(project)
+                .font(MonogroveTypography.packageName)
+                .foregroundStyle(theme.ink)
+                .truncationMode(.middle)
+                .frame(maxWidth: MonogroveMetrics.Review.projectNameWidth, alignment: .leading)
+            HStack(spacing: 6) {
+                if steps.isEmpty {
+                    Text("Direct")
+                }
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, name in
+                    if index > 0 {
+                        Image(systemName: "chevron.right")
+                            .font(.monogrove(size: 8, weight: .medium))
+                            .foregroundStyle(theme.mutedSoft)
+                    }
+                    Text(name)
                 }
             }
-            connector
-            HStack(spacing: 5) {
-                SeverityGlyph(level: level.glyphLevel, tone: level.palette, size: 13)
-                Text(path.last.map(DependencyPathStep.name) ?? "")
-                    .font(MonogroveTypography.compactMedium)
-                    .foregroundStyle(theme.ink)
-                Text(version)
-                    .font(MonogroveTypography.compactVersion)
-                    .foregroundStyle(theme.muted)
-            }
-            .padding(.horizontal, 7)
-            .frame(height: MonogroveMetrics.Review.pathNodeHeight)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.compactRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: MonogroveMetrics.Control.compactRadius)
-                    .strokeBorder(theme.lineStrong, lineWidth: 1)
-            }
-            .fixedSize()
-            Spacer(minLength: 0)
+            .font(MonogroveTypography.compact)
+            .foregroundStyle(theme.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(MonogroveTypography.compact)
         .lineLimit(1)
-    }
-
-    private func node<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 5) { content() }
-            .padding(.horizontal, 7)
-            .frame(height: MonogroveMetrics.Review.pathNodeHeight)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.compactRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: MonogroveMetrics.Control.compactRadius)
-                    .strokeBorder(theme.line, lineWidth: 1)
-            }
-            .layoutPriority(-1)
-    }
-
-    private var connector: some View {
-        Rectangle()
-            .fill(theme.lineStrong)
-            .frame(width: 14, height: 1)
     }
 }
 
@@ -586,8 +529,7 @@ private struct FindingDetail: View {
         } facts: {
             Fact(
                 label: finding.advisories.count == 1 ? "Advisory" : "Advisories",
-                note: freshness(finding.check, verb: "Checked"),
-                noteColor: finding.check.stale ? theme.severity(.major) : nil
+                note: freshness(finding.check, verb: "Checked")
             ) {
                 if finding.advisories.count == 1 {
                     advisoryLink(finding.advisories[0])
@@ -616,7 +558,7 @@ private struct FindingDetail: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ReviewSectionHeader(title: "Known problems")
-                    RuledList(items: finding.advisories) { advisory in
+                    ReviewList(items: finding.advisories) { advisory in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 LevelLabel(level: AdvisoryLevel(advisory.severity))
@@ -624,7 +566,7 @@ private struct FindingDetail: View {
                             }
                             summary(advisory)
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -643,18 +585,13 @@ private struct FindingDetail: View {
                 ReviewSectionHeader(title: "How it reaches your projects") {
                     SelectionSummary(total: projects, selection: $selection)
                 }
-                RuledList(items: finding.exposures) { exposure in
+                ReviewList(items: finding.exposures) { exposure in
                     SelectableRow(
                         isOn: selection.contains(exposure.project),
                         accessibilityLabel: "\(exposure.project), " + exposure.path.joined(separator: " to "),
                         toggle: { toggle(exposure.project) }
                     ) {
-                        ExposurePath(
-                            project: exposure.project,
-                            path: exposure.path,
-                            version: finding.version,
-                            level: level
-                        )
+                        ExposureRoute(project: exposure.project, path: exposure.path)
                         if exposure.otherRoutes > 0 {
                             Text("+\(exposure.otherRoutes) more")
                                 .font(MonogroveTypography.compact)
@@ -695,7 +632,7 @@ private struct FindingDetail: View {
 
 /// Installed versions, published fixes and the latest release on one line,
 /// evenly spaced in version order. The span from the oldest install to the
-/// nearest fix carries the finding's colour: the distance a fix travels.
+/// nearest fix is a step firmer: the distance a fix travels.
 private struct FixTrack: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -756,7 +693,7 @@ private struct FixTrack: View {
                     .offset(x: x(0), y: Self.trackTop)
                 if let span, span.1 > span.0 {
                     Capsule()
-                        .fill(theme.severityGraphic(level.palette))
+                        .fill(theme.mutedSoft)
                         .frame(width: x(span.1) - x(span.0), height: Self.trackHeight)
                         .offset(x: x(span.0), y: Self.trackTop)
                 }
@@ -770,7 +707,7 @@ private struct FixTrack: View {
                                 .foregroundStyle(mark.kind == .installed ? theme.ink : theme.secondaryInk)
                             Text(caption(mark))
                                 .font(MonogroveTypography.compact)
-                                .foregroundStyle(captionColor(mark))
+                                .foregroundStyle(theme.muted)
                         }
                         .fixedSize()
                     }
@@ -817,13 +754,6 @@ private struct FixTrack: View {
         }
     }
 
-    private func captionColor(_ mark: Mark) -> Color {
-        switch mark.kind {
-        case .installed: theme.severity(level.palette)
-        case .fix: mark.version == chosenFix ? theme.severity(.patch) : theme.muted
-        case .latest: theme.muted
-        }
-    }
 }
 
 @MainActor
@@ -919,11 +849,10 @@ private struct ReleaseDetail: View {
             }
             Fact(
                 label: "Release notes",
-                note: freshness(release.check, verb: "Checked"),
-                noteColor: release.check.status == "checked" ? nil : theme.severity(.major)
+                note: freshness(release.check, verb: "Checked")
             ) {
                 if let raw = release.source {
-                    InlineLink(title: "Publisher", font: MonogroveTypography.detailTitle) {
+                    InlineLink(title: "Publisher", font: MonogroveTypography.sectionTitle) {
                         coordinator.openApprovedURL(raw)
                     }
                 } else {
@@ -951,7 +880,7 @@ private struct ReleaseDetail: View {
                 ReviewSectionHeader(title: "Projects") {
                     SelectionSummary(total: projects, selection: $selection)
                 }
-                RuledList(items: projects.map(IdentifiedString.init)) { item in
+                ReviewList(items: projects.map(IdentifiedString.init)) { item in
                     let project = item.id
                     let isDeferred = deferred.contains(project)
                     SelectableRow(
@@ -1073,7 +1002,7 @@ private struct GuidanceDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("When to keep it")
-                        .font(MonogroveTypography.compactMedium)
+                        .font(MonogroveTypography.heading)
                         .foregroundStyle(theme.secondaryInk)
                     Text(note.whenToIgnore)
                         .font(MonogroveTypography.compact)
@@ -1183,7 +1112,6 @@ private struct IncompleteChecksDetail: View {
             }
             Fact(label: "Security checks", note: queue.securityGaps.isEmpty ? "All packages checked" : ReviewFormat.count(queue.securityGaps.count, "package") + " not checked") {
                 Text(queue.securityGaps.isEmpty ? "Complete" : "Partial")
-                    .foregroundStyle(queue.securityGaps.isEmpty ? theme.ink : theme.severity(.major))
             }
         } content: {
             if !queue.coverageGaps.isEmpty {
@@ -1213,8 +1141,8 @@ private struct IncompleteChecksDetail: View {
 
     private func status(_ row: Row) -> some View {
         Text(row.status)
-            .font(MonogroveTypography.compactMedium)
-            .foregroundStyle(theme.severity(.major))
+            .font(MonogroveTypography.compact)
+            .foregroundStyle(theme.secondaryInk)
     }
 
     private func reason(_ row: Row) -> some View {
@@ -1232,30 +1160,24 @@ private struct IncompleteChecksDetail: View {
                     .monospacedDigit()
                     .foregroundStyle(theme.muted)
             }
-            RuledList(items: rows) { row in
-                HStack(spacing: MonogroveMetrics.Layout.iconGap) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.monogrove(size: 10.5))
-                        .foregroundStyle(theme.severityGraphic(.major))
-                        .frame(width: MonogroveMetrics.Layout.iconColumn)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            name(row).frame(width: 200, alignment: .leading)
-                            status(row).frame(width: 92, alignment: .leading)
-                            reason(row).frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 12) {
-                                name(row)
-                                Spacer(minLength: 0)
-                                status(row)
-                            }
-                            reason(row)
-                        }
-                        .padding(.vertical, 8)
+            ReviewList(items: rows) { row in
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        name(row).frame(width: MonogroveMetrics.Review.projectNameWidth, alignment: .leading)
+                        status(row).frame(width: 92, alignment: .leading)
+                        reason(row).frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
                     }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 12) {
+                            name(row)
+                            Spacer(minLength: 0)
+                            status(row)
+                        }
+                        reason(row)
+                    }
+                    .padding(.vertical, 6)
                 }
-                .frame(minHeight: MonogroveMetrics.Review.pathRowHeight)
+                .frame(minHeight: MonogroveMetrics.Review.projectRowHeight)
                 .accessibilityElement(children: .combine)
             }
         }

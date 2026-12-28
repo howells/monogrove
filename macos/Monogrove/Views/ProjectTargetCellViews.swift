@@ -167,6 +167,7 @@ private final class UsageProjectCell: NSView {
     private func configureAppearance() {
         checkbox.refusesFirstResponder = true
         nameLabel.font = MonogroveAppKitTypography.targetName
+        nameLabel.textColor = MonogroveColors.ink
         // Paths share prefixes, so keep both ends readable.
         nameLabel.lineBreakMode = .byTruncatingMiddle
         versionLabel.font = MonogroveAppKitTypography.targetVersion

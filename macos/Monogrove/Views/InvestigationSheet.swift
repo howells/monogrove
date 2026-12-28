@@ -48,10 +48,15 @@ struct InvestigationSheet: View {
 
             HStack(spacing: 8) {
                 if let terminalError {
-                    Label(terminalError, systemImage: "exclamationmark.triangle")
-                        .font(MonogroveTypography.compact)
-                        .foregroundStyle(theme.severity(.critical))
-                        .lineLimit(2)
+                    Label {
+                        Text(terminalError)
+                            .foregroundStyle(theme.ink)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(theme.severityGraphic(.critical))
+                    }
+                    .font(MonogroveTypography.compact)
+                    .lineLimit(2)
                 }
                 Spacer()
                 Button("Done") { dismiss() }

@@ -17,11 +17,16 @@ struct UpdateConfirmationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label("Confirm project changes", systemImage: "exclamationmark.triangle.fill")
-                .labelStyle(IconColumnLabelStyle())
-                .imageScale(.small)
-                .font(.monogrove(size: 18, weight: .semibold))
-                .foregroundStyle(theme.severity(.major))
+            Label {
+                Text("Confirm project changes")
+                    .foregroundStyle(theme.ink)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(theme.severityGraphic(.major))
+            }
+            .labelStyle(IconColumnLabelStyle())
+            .imageScale(.small)
+            .font(.monogrove(size: 18, weight: .medium))
 
             Text("Monogrove will run \(plan.count) reviewed package-manager command\(plan.count == 1 ? "" : "s"). These commands can change package.json files and lockfiles.")
                 .font(.monogrove(size: 13))
@@ -59,19 +64,19 @@ struct UpdateConfirmationSheet: View {
             HStack {
                 if confirmation.isReady {
                     Label("Ready to run", systemImage: "checkmark.circle")
-                        .foregroundStyle(theme.severity(.patch))
+                        .foregroundStyle(theme.ink)
                 } else if confirmation.hasElapsed {
                     Label(
                         "Acknowledge the review to continue",
                         systemImage: "checkmark.square"
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                 } else {
                     Label(
                         "Available in \(confirmation.secondsRemaining) \(confirmation.secondsRemaining == 1 ? "second" : "seconds")",
                         systemImage: "clock"
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                 }
                 Spacer()
             }

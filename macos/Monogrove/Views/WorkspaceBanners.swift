@@ -12,7 +12,7 @@ struct UpdateBanner: View {
                 .frame(width: MonogroveMetrics.Layout.iconColumn)
                 .accessibilityHidden(true)
             Text("Monogrove \(update.version) is available.")
-                .font(.monogrove(size: 12, weight: .medium))
+                .font(MonogroveTypography.body)
             Spacer()
             updateAction
         }
@@ -45,6 +45,8 @@ struct UpdateBanner: View {
 }
 
 struct WorkspaceDiagnosticsBanner: View {
+    @Environment(MonogroveTheme.self) private var theme
+
     let snapshot: Snapshot
 
     private var details: [RegistryErrorDetail] {
@@ -64,15 +66,18 @@ struct WorkspaceDiagnosticsBanner: View {
             }
         } label: {
             let errorCount = snapshot.registryErrors + snapshot.advisoryErrors
-            Label(
-                errorCount == 1 ? "1 package check needs attention" : "\(errorCount) package checks need attention",
-                systemImage: "exclamationmark.triangle"
-            )
-            .font(MonogroveTypography.compactMedium)
+            Label {
+                Text("\(ReviewFormat.count(errorCount, "package check")) failed")
+                    .foregroundStyle(theme.secondaryInk)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(theme.severityGraphic(.major))
+            }
+            .font(MonogroveTypography.compact)
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .padding(.vertical, MonogroveMetrics.Banner.diagnosticsVerticalInset)
-        .background(Color.orange.opacity(0.10))
+        .background(theme.secondarySurface)
         .accessibilityHint("Expand to review package check errors.")
     }
 }

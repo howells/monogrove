@@ -152,6 +152,13 @@ struct ReviewQueue {
 
     let graphTotal: Int
 
+    /// The findings under each level that has any, worst first.
+    var findingsByLevel: [(level: AdvisoryLevel, findings: [ReviewFinding])] {
+        Dictionary(grouping: findings) { AdvisoryLevel($0.severity) }
+            .sorted { $0.key > $1.key }
+            .map { (level: $0.key, findings: $0.value) }
+    }
+
     var incompleteCount: Int { coverageGaps.count + securityGaps.count }
 
     /// Projects that were not fully checked come first: an empty findings list
@@ -249,7 +256,7 @@ private struct ReviewQueueColumn: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Dependency review")
-                    .font(.monogrove(size: 12, weight: .medium))
+                    .font(MonogroveTypography.heading)
                     .foregroundStyle(theme.secondaryInk)
                 Spacer(minLength: 8)
                 QuietMenu(
@@ -262,41 +269,30 @@ private struct ReviewQueueColumn: View {
             .frame(height: MonogroveMetrics.Layout.bandHeight)
             Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    section("Security findings", count: queue.findingsCount) {
-                        if queue.findings.isEmpty {
-                            emptyRow(queue.emptyFindingsSummary, isWarning: queue.incompleteCount > 0)
-                        }
-                        ForEach(queue.findings) { finding in
-                            let level = AdvisoryLevel(finding.severity)
-                            row(.finding(finding), label: finding.package, detail: finding.version, trailing: "\(finding.exposures.count)") {
-                                SeverityGlyph(level: level.glyphLevel, tone: level.palette)
-                            }
-                            .accessibilityLabel("\(level.title) finding, \(finding.package) \(finding.version)")
-                        }
-                    }
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    securityFindings
                     section("Upgrade opportunities", count: queue.releases.filter { !ReviewQueue.isFullyDeferred($0) }.count) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.monogrove(size: 9.5, weight: .semibold))
+                            .foregroundStyle(theme.mutedSoft)
+                    } content: {
                         if queue.releases.isEmpty {
                             emptyRow("No upgrades to review")
                         }
                         ForEach(queue.releases) { release in
                             let deferred = ReviewQueue.isFullyDeferred(release)
-                            row(.release(release), label: release.package, detail: release.version, trailing: deferred ? "deferred" : "\(ReviewQueue.activeProjects(release).count)") {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.monogrove(size: 8.5, weight: .bold))
-                                    .foregroundStyle(theme.mutedSoft)
-                            }
-                            .opacity(deferred ? 0.6 : 1)
+                            row(.release(release), label: release.package, detail: release.version, trailing: deferred ? "deferred" : "\(ReviewQueue.activeProjects(release).count)")
+                                .opacity(deferred ? 0.6 : 1)
                         }
                     }
                     if !queue.guidance.isEmpty {
                         section("Maintenance guidance", count: queue.guidance.count) {
+                            Image(systemName: "lightbulb")
+                                .font(.monogrove(size: 10.5, weight: .medium))
+                                .foregroundStyle(theme.mutedSoft)
+                        } content: {
                             ForEach(queue.guidance) { note in
-                                row(.guidance(note), label: note.package, detail: nil, trailing: nil) {
-                                    Image(systemName: "lightbulb")
-                                        .font(.monogrove(size: 9.5, weight: .medium))
-                                        .foregroundStyle(theme.mutedSoft)
-                                }
+                                row(.guidance(note), label: note.package, detail: nil, trailing: nil)
                             }
                         }
                     }
@@ -311,60 +307,119 @@ private struct ReviewQueueColumn: View {
         .background(theme.secondarySurface)
     }
 
-    private func section<Content: View>(
+    /// By severity, each level is a group and its heading carries the only mark. By
+    /// projects the levels mix, so each row shows its own.
+    @ViewBuilder
+    private var securityFindings: some View {
+        if order == .severity, !queue.findings.isEmpty {
+            ForEach(queue.findingsByLevel, id: \.level) { group in
+                section(group.level.title, spoken: "\(group.level.title) security findings", count: group.findings.count) {
+                    SeverityGlyph(level: group.level.glyphLevel, tone: group.level.palette)
+                } content: {
+                    ForEach(group.findings) { finding in
+                        findingRow(finding, level: group.level, showsLevel: false)
+                    }
+                }
+            }
+        } else {
+            section("Security findings", count: queue.findingsCount) {
+                MonogroveIcon(name: "LucideShieldAlert", size: 14)
+                    .foregroundStyle(theme.mutedSoft)
+            } content: {
+                if queue.findings.isEmpty {
+                    emptyRow(queue.emptyFindingsSummary)
+                }
+                ForEach(queue.findings) { finding in
+                    findingRow(finding, level: AdvisoryLevel(finding.severity), showsLevel: true)
+                }
+            }
+        }
+    }
+
+    private func findingRow(_ finding: ReviewFinding, level: AdvisoryLevel, showsLevel: Bool) -> some View {
+        row(
+            .finding(finding),
+            label: finding.package,
+            detail: finding.version,
+            trailing: "\(finding.exposures.count)",
+            level: showsLevel ? level : nil
+        )
+        .accessibilityLabel("\(level.title) finding, \(finding.package) \(finding.version), \(ReviewFormat.count(finding.exposures.count, "project"))")
+    }
+
+    private func section<Glyph: View, Content: View>(
         _ title: String,
+        spoken: String? = nil,
         count: Int?,
+        @ViewBuilder glyph: () -> Glyph,
         @ViewBuilder content: () -> Content
     ) -> some View {
         // A section, not a stack, so the list only builds the rows on screen.
         Section {
             content()
         } header: {
-            HStack(spacing: 6) {
+            HStack(spacing: MonogroveMetrics.Layout.iconGap) {
+                glyph()
+                    .frame(width: MonogroveMetrics.Layout.iconColumn)
+                    .accessibilityHidden(true)
                 Text(title)
+                    .accessibilityLabel(spoken ?? title)
+                Spacer(minLength: 4)
                 if let count {
                     Text("\(count)")
-                        .monospacedDigit()
-                        .foregroundStyle(theme.mutedSoft)
+                        .font(MonogroveTypography.compactVersion)
+                        .foregroundStyle(theme.muted)
                 }
             }
-            .font(.monogrove(size: 11.5, weight: .medium))
-            .foregroundStyle(theme.muted)
+            .font(MonogroveTypography.heading)
+            .foregroundStyle(theme.secondaryInk)
             .padding(.horizontal, MonogroveMetrics.Layout.edge)
-            .padding(.top, 14)
+            .padding(.top, 12)
             .padding(.bottom, 5)
+            // Rows scroll under it.
+            .background(theme.secondarySurface)
+            .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }
     }
 
-    private func emptyRow(_ text: String, isWarning: Bool = false) -> some View {
+    private func emptyRow(_ text: String) -> some View {
         Text(text)
             .font(MonogroveTypography.compact)
-            .foregroundStyle(isWarning ? theme.severity(.major) : theme.mutedSoft)
+            .foregroundStyle(theme.muted)
+            .padding(.leading, MonogroveMetrics.Layout.iconColumn + MonogroveMetrics.Layout.iconGap)
             .padding(.horizontal, MonogroveMetrics.Layout.edge)
             .frame(height: MonogroveMetrics.Sidebar.packageRowHeight)
     }
 
-    private func row<Glyph: View>(
+    private func row(
         _ item: ReviewItem,
         label: String,
         detail: String?,
         trailing: String?,
-        @ViewBuilder glyph: () -> Glyph
+        level: AdvisoryLevel? = nil
     ) -> some View {
         let isSelected = item.id == selectedID
         return Button { select(item.id) } label: {
             HStack(spacing: MonogroveMetrics.Layout.iconGap) {
-                glyph().frame(width: MonogroveMetrics.Layout.iconColumn)
+                Group {
+                    if let level {
+                        SeverityGlyph(level: level.glyphLevel, tone: level.palette)
+                    } else {
+                        // Names line up under the heading's own.
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .frame(width: MonogroveMetrics.Layout.iconColumn)
                 Text(label)
-                    .font(isSelected ? MonogroveTypography.selectedPackageName : MonogroveTypography.packageName)
+                    .font(MonogroveTypography.packageName)
                     .foregroundStyle(theme.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let detail {
                     Text(detail)
                         .font(MonogroveTypography.compactVersion)
-                        .foregroundStyle(theme.mutedSoft)
+                        .foregroundStyle(isSelected ? theme.secondaryInk : theme.muted)
                         .lineLimit(1)
                         .layoutPriority(-1)
                 }
@@ -411,8 +466,8 @@ private struct ReviewQueueColumn: View {
                 }
                 .frame(width: MonogroveMetrics.Layout.iconColumn)
                 Text(queue.incompleteCount > 0 ? queue.incompleteSummary : "Every check completed")
-                    .font(MonogroveTypography.compactMedium)
-                    .foregroundStyle(queue.incompleteCount > 0 ? theme.severity(.major) : theme.secondaryInk)
+                    .font(MonogroveTypography.compact)
+                    .foregroundStyle(theme.secondaryInk)
                 Spacer()
                 if queue.incompleteCount > 0 {
                     Image(systemName: "chevron.right")

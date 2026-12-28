@@ -3,8 +3,9 @@ import SwiftUI
 
 /// What a row's severity glyph shows. Version drift is drawn as the three
 /// places of a semantic version with the place that changed lit, so the
-/// glyph reads like the dots in `1.2.3`. A security advisory is an alert
-/// square instead, coloured by the advisory's own severity.
+/// glyph reads like the dots in `1.2.3`. The place says it all, so drift stays
+/// neutral. A security advisory is an alert square instead, coloured by the
+/// advisory's own severity.
 enum SeverityGlyphLevel: Equatable {
     case none
     case patch
@@ -13,15 +14,7 @@ enum SeverityGlyphLevel: Equatable {
     case alert
 
     /// The palette a level draws in unless the caller supplies its own.
-    var tone: Severity {
-        switch self {
-        case .patch: .patch
-        case .minor: .minor
-        case .major: .major
-        case .alert: .critical
-        case .none: .unknown
-        }
-    }
+    var tone: Severity { self == .alert ? .critical : .unknown }
 }
 
 extension Severity {

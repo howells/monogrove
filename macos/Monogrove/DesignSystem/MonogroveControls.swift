@@ -26,7 +26,7 @@ private struct MonogroveButtonBody: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
         configuration.label
-            .font(.monogrove(size: 12, weight: .medium))
+            .font(MonogroveTypography.body)
             .foregroundStyle(kind == .primary ? theme.onAccent : theme.ink)
             .lineLimit(1)
             .padding(.horizontal, 12)
@@ -77,12 +77,12 @@ private struct SelectableButtonBody: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
         configuration.label
-            .font(MonogroveTypography.compactMedium)
+            .font(MonogroveTypography.compact)
             .foregroundStyle(isSelected ? theme.ink : theme.muted)
             .lineLimit(1)
             .padding(.horizontal, MonogroveMetrics.Layout.outset)
             .frame(height: MonogroveMetrics.Control.compactHeight)
-            .background(isSelected ? theme.selectedControl : .clear, in: shape)
+            .background(isSelected ? theme.selection : .clear, in: shape)
             .monogroveHoverSurface(
                 cornerRadius: MonogroveMetrics.Control.standardRadius,
                 isEnabled: isEnabled && !isSelected
@@ -99,23 +99,60 @@ extension View {
     }
 }
 
-/// One choice from a few, as plain labels. With keyboard navigation on, the
-/// arrow keys move the choice as they would in a segmented control.
+private struct TabButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TabButtonBody(configuration: configuration, isSelected: isSelected)
+    }
+}
+
+private struct TabButtonBody: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+
+    var body: some View {
+        configuration.label
+            .font(MonogroveTypography.compact)
+            .foregroundStyle(isSelected ? theme.ink : theme.secondaryInk)
+            .lineLimit(1)
+            .padding(.horizontal, MonogroveMetrics.Layout.outset)
+            .frame(height: MonogroveMetrics.Control.compactHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: MonogroveMetrics.Control.compactRadius)
+                        .fill(theme.raisedTab)
+                        .shadow(color: .black.opacity(0.14), radius: 0.75, y: 0.5)
+                        .padding(1)
+                }
+            }
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.82 : 1)
+    }
+}
+
+/// One choice from a few, drawn like the Mac's segmented control: a grey groove
+/// with the chosen tab raised out of it. With keyboard navigation on, the arrow
+/// keys move the choice.
 struct MonogroveTabs<Value: Hashable>: View {
     let accessibilityLabel: String
     let options: [(title: String, value: Value)]
     @Binding var selection: Value
+    @Environment(MonogroveTheme.self) private var theme
     @FocusState private var focused: Value?
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(options, id: \.value) { option in
                 Button(option.title) { selection = option.value }
-                    .buttonStyle(SelectableButtonStyle(isSelected: option.value == selection))
+                    .buttonStyle(TabButtonStyle(isSelected: option.value == selection))
                     .focused($focused, equals: option.value)
                     .accessibilityAddTraits(option.value == selection ? .isSelected : [])
             }
         }
+        .background(theme.tabTrack, in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius))
         .fixedSize()
         .onMoveCommand { direction in
             switch direction {
@@ -162,7 +199,7 @@ struct QuietMenu<Value: Hashable>: View {
         } label: {
             HStack(spacing: 4) {
                 Text(title)
-                    .font(MonogroveTypography.compactMedium)
+                    .font(MonogroveTypography.compact)
                     .foregroundStyle(theme.secondaryInk)
                 MonogroveIcon(name: "LucideChevronDown", size: 14)
                     .foregroundStyle(theme.mutedSoft)
@@ -189,7 +226,7 @@ struct MonogroveChip: View {
 
     var body: some View {
         Text(title)
-            .font(.monogrove(size: 10.5, weight: .medium))
+            .font(.monogrove(size: 10.5))
             .foregroundStyle(theme.muted)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
