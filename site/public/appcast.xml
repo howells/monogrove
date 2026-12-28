@@ -31,6 +31,33 @@
     <description>Most recent updates to Monogrove</description>
     <language>en</language>
     <item>
+      <title>Version 0.4.6</title>
+      <pubDate>Mon, 28 Dec 2026 19:37:35 -0000</pubDate>
+      <sparkle:shortVersionString>0.4.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.6.dmg"
+        length="14747933"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Improvements</h2>
+        <ul>
+          <li><strong>A calmer Mac app.</strong> Greys are neutral, text is lighter and most dividing lines are gone. Colour now marks only what needs attention, such as security findings and failed checks.</li>
+          <li><strong>Security findings are grouped by severity.</strong> Critical findings come first, then high, moderate and low.</li>
+          <li><strong>Sort Review by projects.</strong> Choose "Most projects" at the top of the list to see what affects the most projects first.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li><strong>Review opens items without a delay.</strong> A finding that affects 181 projects now opens about five times faster in our tests.</li>
+          <li><strong>Skipped packages no longer count as failed checks.</strong> Monogrove doesn't look up a package when its name could be private. Those packages are still listed under Incomplete, with the reason.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.6 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
       <title>Version 0.4.5</title>
       <pubDate>Fri, 25 Dec 2026 02:37:50 +0000</pubDate>
       <sparkle:shortVersionString>0.4.5</sparkle:shortVersionString>
