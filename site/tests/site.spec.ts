@@ -9,7 +9,7 @@ const INSTALL_COMMAND =
 
 const HEADLINE = "See what’s out of date in every project on your Mac";
 
-const RELEASE_VERSION = "0.4.6";
+const RELEASE_VERSION = "0.4.7";
 const RELEASE_FILENAME = `Monogrove-${RELEASE_VERSION}.dmg`;
 
 const RELEASE_LOCATION = `https://github.com/howells/monogrove-releases/releases/download/v${RELEASE_VERSION}/${RELEASE_FILENAME}`;
