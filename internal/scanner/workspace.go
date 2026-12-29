@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -39,6 +41,10 @@ func readWorkspacePatterns(dir string, readFile func(string) ([]byte, error)) wo
 	if data, err := readFile(filepath.Join(dir, "lerna.json")); err == nil {
 		_ = json.Unmarshal(data, &lerna)
 	}
+	// pnpm leaves out what an exclusion matches, wherever it is in the list.
+	slices.SortStableFunc(pnpm.Packages, func(a, b string) int {
+		return cmp.Compare(strings.Count(a[:min(len(a), 1)], "!"), strings.Count(b[:min(len(b), 1)], "!"))
+	})
 	return workspacePatterns{manifest.WorkspacePatterns(), pnpm.Packages, lerna.Packages}
 }
 
@@ -61,73 +67,97 @@ func (p workspacePatterns) all() [][]string {
 // looks inside monorepoRoot, which must have no symlinks in its path. unlisted is
 // a pattern or folder that can stand for packages missing from the others, if any.
 func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) (members, excluded []string, unlisted string, err error) {
-	included := map[string]bool{} // by folder, relative to monorepoRoot
-	var folders []string          // in the order they were found
+	type state struct{ included, certain bool }
+	found := map[string]state{} // by folder, relative to monorepoRoot
+	var folders []string        // in the order they were found
+	var exclusions []string
 	for _, pattern := range patterns {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, "", err
 		}
-		if !readablePattern(strings.TrimPrefix(pattern, "!")) {
+		pattern, exclusion := strings.CutPrefix(pattern, "!")
+		alternatives, ok := expandBraces(pattern)
+		if !ok || !readablePattern(pattern) {
 			unlisted = cmp.Or(unlisted, pattern)
 			continue
 		}
-		if exclusion, ok := strings.CutPrefix(pattern, "!"); ok {
-			for _, exclusion := range expandBraces(exclusion) {
-				for folder := range included {
-					if doublestar.MatchUnvalidated(path.Clean(exclusion), folder) {
-						included[folder] = false
+		for _, pattern := range alternatives {
+			pattern = path.Clean(pattern)
+			if exclusion {
+				exclusions = append(exclusions, pattern)
+				for folder, was := range found {
+					matched, exactly := matchName(pattern, folder)
+					if matched && exactly && !strings.Contains(folder, "/.") {
+						found[folder] = state{false, true}
+					} else if matched && was.included {
+						found[folder] = state{true, false}
 					}
 				}
+				continue
 			}
-			continue
-		}
-		include := func(folder string) {
-			if _, known := included[folder]; !known {
-				folders = append(folders, folder)
-			}
-			included[folder] = true
-		}
-		for _, pattern := range expandBraces(pattern) {
-			if err := matchFolders(ctx, monorepoRoot, ".", strings.Split(path.Clean(pattern), "/"), nil, include); err != nil {
+			err := matchFolders(ctx, monorepoRoot, ".", strings.Split(pattern, "/"), nil, true, func(folder string, certain bool) {
+				// npm only finds some of the hidden folders below "**", and doesn't always
+				// include what was left out before.
+				if strings.Contains(pattern, "**") && strings.Contains(folder, "/.") ||
+					slices.ContainsFunc(exclusions, func(exclusion string) bool { matched, _ := matchName(exclusion, folder); return matched }) {
+					certain = false
+				}
+				was, known := found[folder]
+				if !known {
+					folders = append(folders, folder)
+				}
+				if certain || !was.included {
+					found[folder] = state{true, certain}
+				}
+			})
+			if err != nil {
 				return nil, nil, "", err
 			}
 		}
 	}
+	doubtful := map[string]string{} // the folder each package.json was found in
 	for _, folder := range folders {
 		file := filepath.Join(monorepoRoot, folder, "package.json")
 		manifest, ok := canonicalRegularFile(scanRoot, file)
-		switch {
+		switch is := found[folder]; {
 		case !ok:
 			// The folder can be a link to a package somewhere else.
-			if _, err := os.Stat(file); err == nil && included[folder] {
+			if _, err := os.Stat(file); err == nil && is.included {
 				unlisted = cmp.Or(unlisted, folder)
 			}
-		case included[folder]:
+		case !is.certain:
+			doubtful[manifest] = folder
+		case is.included:
 			members = append(members, manifest)
 		default:
 			excluded = append(excluded, manifest)
+		}
+	}
+	for _, manifest := range slices.Sorted(maps.Keys(doubtful)) {
+		if !slices.Contains(members, manifest) {
+			unlisted = cmp.Or(unlisted, doubtful[manifest])
 		}
 	}
 	return members, excluded, unlisted, nil
 }
 
 // matchFolders calls visit with every folder that parts, a pattern split at its
-// slashes, match below folder, which is relative to root. Like package managers it
-// follows links, leaves out node_modules, and doesn't match a hidden folder with a
-// part that starts with a wildcard. Links below "**" can go round in circles, so it
-// can't go through a folder that is in above, the real paths of the ones it has
-// been through.
-func matchFolders(ctx context.Context, root, folder string, parts, above []string, visit func(string)) error {
+// slashes, match below folder, which is relative to root. It leaves out
+// node_modules. A match isn't certain when package managers disagree about it: they
+// differ over letter case, over links below "**", and over whether "[^_]*" matches a
+// hidden folder. Those links can also go round in circles, so it doesn't go through a
+// folder that is in above, the real paths of the ones it has been through.
+func matchFolders(ctx context.Context, root, folder string, parts, above []string, certain bool, visit func(folder string, certain bool)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if len(parts) == 0 {
-		visit(folder)
+		visit(folder, certain)
 		return nil
 	}
 	part, rest := parts[0], parts[1:]
 	if part == "." || part == "" { // the pattern is for root itself, or starts with a slash
-		return matchFolders(ctx, root, folder, rest, nil, visit)
+		return matchFolders(ctx, root, folder, rest, nil, certain, visit)
 	}
 	if part == "**" {
 		resolved, err := filepath.EvalSymlinks(filepath.Join(root, folder))
@@ -135,7 +165,7 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 			return nil
 		}
 		above = append(slices.Clip(above), resolved)
-		if err := matchFolders(ctx, root, folder, rest, nil, visit); err != nil {
+		if err := matchFolders(ctx, root, folder, rest, nil, certain, visit); err != nil {
 			return err
 		}
 	}
@@ -144,16 +174,16 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 		return nil // a file, or a folder that can't be read
 	}
 	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 || name == "node_modules" ||
-			strings.HasPrefix(name, ".") && strings.ContainsAny(part[:1], "*?") {
+		name, link, hidden := entry.Name(), entry.Type()&fs.ModeSymlink != 0, strings.HasPrefix(entry.Name(), ".")
+		if !entry.IsDir() && !link || name == "node_modules" || hidden && strings.ContainsAny(part[:1], "*?") {
 			continue
 		}
 		if part == "**" {
-			err = matchFolders(ctx, root, path.Join(folder, name), parts, above, visit)
-		} else if doublestar.MatchUnvalidated(part, name) ||
-			doublestar.MatchUnvalidated(strings.ToLower(part), strings.ToLower(name)) { // as npm does on a Mac
-			err = matchFolders(ctx, root, path.Join(folder, name), rest, nil, visit)
+			err = matchFolders(ctx, root, path.Join(folder, name), parts, above, certain && !link, visit)
+		} else if matched, exactly := matchName(part, name); matched {
+			// A disk can find a folder by another spelling of its name.
+			exactly = exactly || !strings.ContainsAny(part, "*?[") && sameFolder(filepath.Join(root, folder, part), filepath.Join(root, folder, name))
+			err = matchFolders(ctx, root, path.Join(folder, name), rest, nil, certain && exactly && (!hidden || strings.HasPrefix(part, ".")), visit)
 		}
 		if err != nil {
 			return err
@@ -162,15 +192,34 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 	return nil
 }
 
+func sameFolder(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
+// matchName reports whether a pattern matches a name or path, and whether it does
+// exactly as they are written. Some package managers ignore letter case, or the way
+// an accent is stored.
+func matchName(pattern, name string) (matched, exactly bool) {
+	if doublestar.MatchUnvalidated(pattern, name) {
+		return true, true
+	}
+	alike := func(s string) string { return strings.ToLower(norm.NFC.String(s)) }
+	return doublestar.MatchUnvalidated(alike(pattern), alike(name)), false
+}
+
 // expandBraces returns the patterns that one with alternatives, such as
-// "{apps,packages/ui}/*", stands for. Braces around a single one are part of a name.
-func expandBraces(pattern string) []string {
+// "{apps,packages/ui}/*", stands for. It isn't ok to have braces around a single
+// one: they are part of the name to some package managers.
+func expandBraces(pattern string) (expanded []string, ok bool) {
 	depth := 0
 	var cuts []int // the first opening brace, its commas and its closing brace
 	for i := 0; i < len(pattern); i++ {
 		switch pattern[i] {
-		case '\\':
-			i++
 		case '{':
 			if depth == 0 {
 				cuts = []int{i}
@@ -181,33 +230,31 @@ func expandBraces(pattern string) []string {
 				cuts = append(cuts, i)
 			}
 		case '}':
-			if depth--; depth != 0 {
-				depth = max(depth, 0) // one in a class, such as "[}]", closes nothing
+			if depth--; depth > 0 {
 				continue
 			}
-			before, opened, closed := pattern[:cuts[0]], "", ""
-			if len(cuts) == 1 {
-				opened, closed = `\{`, `\}`
+			if len(cuts) < 2 {
+				return nil, false
 			}
-			var expanded []string
 			for n, end := range append(cuts, i)[1:] {
-				for _, choice := range expandBraces(pattern[cuts[n]+1 : end]) {
-					for _, after := range expandBraces(pattern[i+1:]) {
-						expanded = append(expanded, before+opened+choice+closed+after)
-					}
+				more, ok := expandBraces(pattern[:cuts[0]] + pattern[cuts[n]+1:end] + pattern[i+1:])
+				if !ok {
+					return nil, false
 				}
+				expanded = append(expanded, more...)
 			}
-			return expanded
+			return expanded, true
 		}
 	}
-	return []string{pattern}
+	return []string{pattern}, true
 }
 
 // readablePattern reports whether Monogrove can match a pattern the way package
 // managers do, and it only matches folders inside the workspace. They also accept
-// "../other", and forms such as "{1..3}", "@(a|b)" and "[[:alpha:]]".
+// "../other", and forms such as "{1..3}", "@(a|b)" and "[[:alpha:]]", and npm takes
+// a backslash for a slash.
 func readablePattern(pattern string) bool {
-	return pattern != "" && !path.IsAbs(pattern) && !strings.Contains(pattern, "..") && !strings.Contains(pattern, "(") && !strings.Contains(pattern, "[:") && doublestar.ValidatePattern(pattern)
+	return pattern != "" && !path.IsAbs(pattern) && !strings.Contains(pattern, "..") && !strings.ContainsAny(pattern, `(\`) && !strings.Contains(pattern, "[:") && doublestar.ValidatePattern(pattern)
 }
 
 // UnreadableWorkspaceError means that Monogrove can't tell which packages are in

@@ -144,31 +144,63 @@ func TestExpandWorkspaceMatchesWhatPackageManagersDo(t *testing.T) {
 	if err := os.Symlink("..", filepath.Join(root, "packages", "ui", "up")); err != nil {
 		t.Fatal(err)
 	}
+	const refused = "refused"
 	for pattern, want := range map[string]string{
-		"packages/*":                     "_old draft ui {draft} }",
-		"packages/[^_]*":                 ".docs draft ui {draft} }",
-		"packages/[.]*":                  ".docs",
-		"packages/{draft}":               "{draft}",
-		"packages/{draft,UI}":            "draft ui",
-		"packages/[}]":                   "}",
-		"{packages/ui,/packages/draft,}": "draft ui",
-		"packages/{{ui,x},.docs}":        ".docs ui",
-		"**/ui":                          "ui",
-		"packages/**/up/draft":           "draft",
-		"**/node_modules/*":              "",
+		"packages/*":                      "_old draft ui {draft} }",
+		"packages/.*":                     ".docs",
+		"packages/UI":                     "ui", // the disk finds it
+		"packages/{draft,ui}":             "draft ui",
+		"{packages/ui,/packages/draft,}":  "draft ui",
+		"packages/{{ui,x},.docs}":         ".docs ui",
+		"**/ui":                           "ui",
+		"packages/**/up/draft":            "draft",
+		"**/node_modules/*":               "",
+		"packages/* !packages/{draft,ui}": "_old {draft} }",
+		// Package managers disagree about these.
+		"!packages/ui packages/*": refused,
+		"packages/U*":             refused,
+		"packages/[^_]*":          refused,
+		"packages/{draft}":        refused,
+		"packages/[}]":            refused,
+		"packages/**/.docs":       refused,
+		`packages/\{draft\}`:      refused,
+		"packages/[[:alpha:]]":    refused,
 	} {
-		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, []string{pattern})
-		if err != nil || unlisted != "" {
-			t.Errorf("%s: %q %v", pattern, unlisted, err)
+		if pattern == "packages/UI" && !sameFolder(filepath.Join(root, "packages/UI"), filepath.Join(root, "packages/ui")) {
+			want = refused // the disk tells them apart
 		}
-		var got []string
+		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, strings.Fields(pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var folders []string
 		for _, member := range members {
 			name, _ := filepath.Rel(filepath.Join(root, "packages"), filepath.Dir(member))
-			got = append(got, name)
+			folders = append(folders, name)
 		}
-		slices.Sort(got)
-		if strings.Join(got, " ") != want {
+		slices.Sort(folders)
+		got := strings.Join(folders, " ")
+		if unlisted != "" {
+			got = refused
+		}
+		if got != want {
 			t.Errorf("%s matched %q, not %q", pattern, got, want)
 		}
+	}
+}
+
+func TestPnpmLeavesOutWhatAnExclusionMatchesWhereverItIs(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFiles(t, root, map[string]string{
+		"pnpm-workspace.yaml":       "packages: ['!packages/old', 'packages/*']\n",
+		"packages/ui/package.json":  `{}`,
+		"packages/old/package.json": `{}`,
+	})
+	members, err := NewWorkspaces().Members(t.Context(), root, PNPM)
+	if want := []string{filepath.Join(root, "packages/ui/package.json")}; err != nil || !slices.Equal(members, want) {
+		t.Errorf("%v %v", members, err)
 	}
 }
