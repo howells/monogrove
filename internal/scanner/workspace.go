@@ -86,26 +86,10 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			}
 			included[folder] = true
 		}
-		pattern = path.Clean(pattern)
-		// Package managers follow links to folders. Below "**" those can go round in
-		// circles, which doublestar doesn't look out for.
-		if strings.Contains(pattern, "**") {
-			base, _ := doublestar.SplitPattern(pattern)
-			err = walkFolders(ctx, monorepoRoot, base, nil, func(folder string) {
-				if doublestar.MatchUnvalidated(pattern, folder) {
-					include(folder)
-				}
-			})
-		} else {
-			err = doublestar.GlobWalk(os.DirFS(monorepoRoot), pattern, func(folder string, _ fs.DirEntry) error {
-				if !slices.Contains(strings.Split(folder, "/"), "node_modules") {
-					include(folder)
-				}
-				return ctx.Err()
-			}, doublestar.WithNoHidden())
-		}
-		if err != nil {
-			return nil, nil, "", err
+		for _, pattern := range expandBraces(pattern) {
+			if err := matchFolders(ctx, monorepoRoot, ".", strings.Split(path.Clean(pattern), "/"), nil, include); err != nil {
+				return nil, nil, "", err
+			}
 		}
 	}
 	for _, folder := range folders {
@@ -126,32 +110,88 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 	return members, excluded, unlisted, nil
 }
 
-// walkFolders calls visit with folder and every one below it, relative to root. It
-// follows links, except to a folder it is already in, and leaves out node_modules
-// and hidden folders. above are the real paths of the folders it came through.
-func walkFolders(ctx context.Context, root, folder string, above []string, visit func(string)) error {
+// matchFolders calls visit with every folder that parts, a pattern split at its
+// slashes, match below folder, which is relative to root. Like package managers it
+// follows links, leaves out node_modules, and only matches a hidden folder with a
+// part that starts with a dot. Links below "**" can go round in circles, so it
+// can't go through a folder that is in above, the real paths of the ones it has
+// been through.
+func matchFolders(ctx context.Context, root, folder string, parts, above []string, visit func(string)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Join(root, folder))
-	if err != nil || slices.Contains(above, resolved) {
+	if len(parts) == 0 {
+		visit(folder)
 		return nil
 	}
-	entries, err := os.ReadDir(resolved)
+	part, rest := parts[0], parts[1:]
+	if part == "node_modules" {
+		return nil
+	}
+	if !strings.ContainsAny(part, `*?[\`) {
+		return matchFolders(ctx, root, path.Join(folder, part), rest, nil, visit)
+	}
+	if part == "**" {
+		resolved, err := filepath.EvalSymlinks(filepath.Join(root, folder))
+		if err != nil || slices.Contains(above, resolved) {
+			return nil
+		}
+		above = append(slices.Clip(above), resolved)
+		if err := matchFolders(ctx, root, folder, rest, nil, visit); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(root, folder))
 	if err != nil {
 		return nil // a file, or a folder that can't be read
 	}
-	visit(folder)
-	above = append(slices.Clip(above), resolved)
 	for _, entry := range entries {
-		isFolder := entry.IsDir() || entry.Type()&fs.ModeSymlink != 0
-		if isFolder && entry.Name() != "node_modules" && !strings.HasPrefix(entry.Name(), ".") {
-			if err := walkFolders(ctx, root, path.Join(folder, entry.Name()), above, visit); err != nil {
-				return err
-			}
+		name := entry.Name()
+		if !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 || name == "node_modules" ||
+			strings.HasPrefix(name, ".") && !strings.HasPrefix(part, ".") {
+			continue
+		}
+		if part == "**" {
+			err = matchFolders(ctx, root, path.Join(folder, name), parts, above, visit)
+		} else if doublestar.MatchUnvalidated(part, name) {
+			err = matchFolders(ctx, root, path.Join(folder, name), rest, nil, visit)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// expandBraces returns the patterns that one with alternatives, such as
+// "{apps,packages/ui}/*", stands for.
+func expandBraces(pattern string) []string {
+	depth := 0
+	var cuts []int // the first opening brace, its commas and its closing brace
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+		case '{':
+			if depth == 0 {
+				cuts = []int{i}
+			}
+			depth++
+		case ',':
+			if depth == 1 {
+				cuts = append(cuts, i)
+			}
+		case '}':
+			if depth--; depth == 0 {
+				var expanded []string
+				for n, end := range append(cuts, i)[1:] {
+					expanded = append(expanded, expandBraces(pattern[:cuts[0]]+pattern[cuts[n]+1:end]+pattern[i+1:])...)
+				}
+				return expanded
+			}
+		}
+	}
+	return []string{pattern}
 }
 
 // readablePattern reports whether Monogrove can match a pattern the way package

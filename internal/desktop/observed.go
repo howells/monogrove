@@ -85,7 +85,10 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 			has = true
 			version := wanted
 			if real := cmp.Or(target.RegistryName, target.Package); real != target.Package {
-				version = strings.TrimPrefix(wanted, "npm:"+real+"@")
+				// Without the alias it would be another package.
+				if version, ok = strings.CutPrefix(wanted, "npm:"+real+"@"); !ok && wanted != old[target.Package] {
+					return false
+				}
 			}
 			if wanted != old[target.Package] && version != target.NewVersion &&
 				!isRequested(inclusiveOperator.ReplaceAllString(version, ""), target.NewVersion) {
