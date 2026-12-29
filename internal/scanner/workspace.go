@@ -48,30 +48,53 @@ func readWorkspacePatterns(dir string, readFile func(string) ([]byte, error)) wo
 	return workspacePatterns{manifest.WorkspacePatterns(), pnpm.Packages, lerna.Packages}
 }
 
-// of returns the list a package manager goes by.
-func (p workspacePatterns) of(manager PackageManager) []string {
-	if manager == PNPM {
-		return p.pnpm
-	}
-	return p.manifest
+// workspaceList is one of those lists, as a package manager reads it.
+type workspaceList struct {
+	manager  PackageManager
+	patterns []string
 }
 
-// all returns every list that isn't empty. A package in any of them can be one
-// that was never published.
-func (p workspacePatterns) all() [][]string {
-	return slices.DeleteFunc([][]string{p.manifest, p.pnpm, p.lerna}, func(patterns []string) bool { return len(patterns) == 0 })
+// of returns the list a package manager goes by.
+func (p workspacePatterns) of(manager PackageManager) workspaceList {
+	if manager == PNPM {
+		return workspaceList{PNPM, p.pnpm}
+	}
+	return workspaceList{manager, p.manifest}
+}
+
+// all returns every list that isn't empty, in a folder that uses manager. A package
+// in any of them can be one that was never published.
+func (p workspacePatterns) all(manager PackageManager) []workspaceList {
+	if manager == PNPM {
+		manager = NPM // pnpm doesn't read package.json's list
+	}
+	lists := []workspaceList{p.of(manager), p.of(PNPM), {NPM, p.lerna}}
+	return slices.DeleteFunc(lists, func(list workspaceList) bool { return len(list.patterns) == 0 })
+}
+
+// leavesOut reports whether the package manager is sure to leave out the packages
+// that an exclusion matches, in the workspace at root.
+func (l workspaceList) leavesOut(root, exclusion string) bool {
+	switch l.manager {
+	case Yarn: // Yarn 1 lists the workspace without them, but installs them.
+		lock, err := os.ReadFile(filepath.Join(root, "yarn.lock"))
+		return err == nil && isModernYarnLock(lock)
+	case Bun:
+		return !strings.HasPrefix(exclusion, "./") && !strings.HasSuffix(exclusion, "/") && !strings.HasSuffix(exclusion, "/**")
+	}
+	return true
 }
 
 // expandWorkspace returns the package.json of every package that a workspace's
 // patterns include, and of those that a later pattern leaves out again. It only
 // looks inside monorepoRoot, which must have no symlinks in its path. unlisted is
 // a pattern or folder that can stand for packages missing from the others, if any.
-func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) (members, excluded []string, unlisted string, err error) {
+func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, list workspaceList) (members, excluded []string, unlisted string, err error) {
 	type state struct{ included, certain bool }
 	found := map[string]state{} // by folder, relative to monorepoRoot
 	var folders []string        // in the order they were found
 	var exclusions []string
-	for _, pattern := range patterns {
+	for _, pattern := range list.patterns {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, "", err
 		}
@@ -82,12 +105,20 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			continue
 		}
 		for _, pattern := range alternatives {
+			leavesOut := exclusion && list.leavesOut(monorepoRoot, pattern)
 			pattern = path.Clean(pattern)
 			if exclusion {
-				exclusions = append(exclusions, pattern)
+				below := pattern
+				if list.manager == Yarn { // it doesn't look below what it leaves out
+					below += "/**"
+				}
+				exclusions = append(exclusions, pattern, below)
 				for folder, was := range found {
 					matched, exactly := matchName(pattern, folder)
-					if matched && exactly && !strings.Contains(folder, "/.") {
+					if !matched {
+						matched, _ = matchName(below, folder)
+					}
+					if matched && exactly && leavesOut && !strings.Contains(folder, "/.") {
 						found[folder] = state{false, true}
 					} else if matched && was.included {
 						found[folder] = state{true, false}
@@ -324,8 +355,8 @@ func (w *Workspaces) RootOf(ctx context.Context, dir string, manager PackageMana
 func refusePartOfWorkspace(ctx context.Context, root string) error {
 	for folder := root; folder != filepath.Dir(folder); {
 		folder = filepath.Dir(folder)
-		for _, patterns := range readWorkspacePatterns(folder, os.ReadFile).all() {
-			members, _, unlisted, err := expandWorkspace(ctx, folder, folder, patterns)
+		for _, list := range readWorkspacePatterns(folder, os.ReadFile).all(detectPackageManager(folder, os.ReadFile)) {
+			members, _, unlisted, err := expandWorkspace(ctx, folder, folder, list)
 			if err != nil {
 				return err
 			}

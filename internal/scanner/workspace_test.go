@@ -169,7 +169,7 @@ func TestExpandWorkspaceMatchesWhatPackageManagersDo(t *testing.T) {
 		if pattern == "packages/UI" && !sameFolder(filepath.Join(root, "packages/UI"), filepath.Join(root, "packages/ui")) {
 			want = refused // the disk tells them apart
 		}
-		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, strings.Fields(pattern))
+		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, workspaceList{NPM, strings.Fields(pattern)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,5 +202,58 @@ func TestPnpmLeavesOutWhatAnExclusionMatchesWhereverItIs(t *testing.T) {
 	members, err := NewWorkspaces().Members(t.Context(), root, PNPM)
 	if want := []string{filepath.Join(root, "packages/ui/package.json")}; err != nil || !slices.Equal(members, want) {
 		t.Errorf("%v %v", members, err)
+	}
+}
+
+// Checked against what each one installs: npm 12.2, pnpm 10.33, Bun 1.4, Yarn 1.22 and Yarn 4.9.
+func TestExclusionsWorkTheWayThePackageManagerInstalls(t *testing.T) {
+	const yarn1, yarn4 = "# yarn lockfile v1\n", "__metadata:\n  version: 8\n"
+	for _, test := range []struct {
+		patterns string
+		manager  PackageManager
+		yarnLock string
+		want     string
+	}{
+		{"packages/* !packages/demo", NPM, "", "app"},
+		{"packages/* !packages/demo", PNPM, "", "app"},
+		{"packages/* !packages/demo", Bun, "", "app"},
+		{"packages/* !packages/demo", Yarn, yarn4, "app"},
+		{"packages/* !packages/demo", Yarn, yarn1, "refused"},
+		{"packages/* !packages/demo", Yarn, "", "refused"},
+		{"packages/* !packages/other", Yarn, yarn1, "app demo"},
+		{"packages/* !packages/demo/**", NPM, "", "app"},
+		{"packages/* !packages/demo/**", PNPM, "", "app"},
+		{"packages/* !packages/demo/**", Yarn, yarn4, "app"},
+		{"packages/* !packages/demo/**", Bun, "", "refused"},
+		{"packages/* !packages/demo/", Bun, "", "refused"},
+		{"packages/** !packages/demo", NPM, "", "app demo/sub"},
+		{"packages/** !packages/demo", PNPM, "", "app demo/sub"},
+		{"packages/** !packages/demo", Bun, "", "app demo/sub"},
+		{"packages/** !packages/demo", Yarn, yarn4, "refused"},
+		{"!packages/demo/** packages/*", Yarn, yarn4, "refused"},
+		{"!packages/demo packages/**", Yarn, yarn4, "refused"},
+		{"!packages/demo packages/*", PNPM, "", "refused"}, // of() puts pnpm's exclusions last
+	} {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{"packages/app/package.json": `{}`, "packages/demo/package.json": `{}`, "packages/demo/sub/package.json": `{}`}
+		if test.yarnLock != "" {
+			files["yarn.lock"] = test.yarnLock
+		}
+		writeTestFiles(t, root, files)
+		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, workspaceList{test.manager, strings.Fields(test.patterns)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(members)
+		got := strings.NewReplacer(root+"/packages/", "", "/package.json", "").Replace(strings.Join(members, " "))
+		if unlisted != "" {
+			got = "refused"
+		}
+		if got != test.want {
+			t.Errorf("%s with %v %q: %q, not %q", test.patterns, test.manager, test.yarnLock, got, test.want)
+		}
 	}
 }

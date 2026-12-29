@@ -540,21 +540,22 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		visited[projectDir] = true
 		manifest := filepath.Join(projectDir, "package.json")
 		declared := readWorkspacePatterns(projectDir, state.readFile)
-		own := declared.of(detectPackageManager(projectDir, state.readFile))
-		if len(own) > 0 {
+		manager := detectPackageManager(projectDir, state.readFile)
+		own := declared.of(manager)
+		if len(own.patterns) > 0 {
 			// Monorepo: the root itself usually has dev tools.
 			addManifest(manifest, projectDir)
 		} else {
 			standalone = append(standalone, manifest)
 		}
-		for _, patterns := range declared.all() {
-			members, excluded, unlisted, err := expandWorkspace(ctx, root, projectDir, patterns)
+		for _, list := range declared.all(manager) {
+			members, excluded, unlisted, err := expandWorkspace(ctx, root, projectDir, list)
 			if err != nil {
 				return nil, err
 			}
 			for _, member := range members {
 				// One that only another tool lists has its own lockfile and settings.
-				if slices.Equal(patterns, own) {
+				if list.manager == own.manager && slices.Equal(list.patterns, own.patterns) {
 					addManifest(member, projectDir)
 				}
 				folders = append(folders, filepath.Dir(member)) // it can be a workspace too

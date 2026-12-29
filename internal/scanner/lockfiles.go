@@ -350,12 +350,12 @@ func (y yarnLock) resolve(from, name, wanted string) string {
 // and what each one asks for.
 func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, error)) error {
 	manifests := []string{filepath.Join(root, "package.json")}
-	if patterns := readWorkspacePatterns(root, readFile).of(Yarn); len(patterns) > 0 {
+	if list := readWorkspacePatterns(root, readFile).of(Yarn); len(list.patterns) > 0 {
 		canonicalRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			return err
 		}
-		workspaces, _, _, err := expandWorkspace(context.Background(), canonicalRoot, canonicalRoot, patterns)
+		workspaces, _, _, err := expandWorkspace(context.Background(), canonicalRoot, canonicalRoot, list)
 		if err != nil {
 			return err
 		}
@@ -390,9 +390,13 @@ func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, erro
 	return nil
 }
 
+func isModernYarnLock(contents []byte) bool {
+	return bytes.HasPrefix(contents, []byte("__metadata:")) || bytes.Contains(contents, []byte("\n__metadata:"))
+}
+
 // readYarnEntries reads both formats: YAML since Yarn 2, and Yarn 1's own.
 func readYarnEntries(contents []byte) (entries map[string]yarnEntry, modern bool, err error) {
-	if bytes.HasPrefix(contents, []byte("__metadata:")) || bytes.Contains(contents, []byte("\n__metadata:")) {
+	if isModernYarnLock(contents) {
 		entries = map[string]yarnEntry{}
 		if err := yaml.Unmarshal(contents, &entries); err != nil {
 			return nil, true, err
