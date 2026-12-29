@@ -56,7 +56,7 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 	}
 	defer release()
 	if ctx.Err() == nil {
-		if err := checkBaseline(ctx, plan, true); err != nil {
+		if err := checkBaseline(ctx, plan, plan.Projects, true); err != nil {
 			return nil, err
 		}
 	}
@@ -82,7 +82,7 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 			break
 		}
 		progress(UpdateProgress{Package: target.Package, Done: i, Total: run.Count, Current: &target})
-		// If nothing ran, any change is someone else's, and wasn't reviewed.
+		// If no command ran, any other change is someone else's, and wasn't reviewed.
 		if runTarget(ctx, root, plan, &target) {
 			recordChanges(&target, plan.Baseline, workspaces)
 		}
@@ -102,13 +102,13 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 }
 
 // runTarget makes one reviewed change, and reports whether it got as far as
-// changing or running anything.
+// running a command.
 func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *UpdateTarget) bool {
 	if target.CatalogFile != "" {
 		// Edit pnpm-workspace.yaml, then install at the workspace root. `pnpm add`
 		// would replace the catalog reference with a version.
 		validate := func() error {
-			if err := checkBaseline(ctx, plan, false); err != nil {
+			if err := checkBaseline(ctx, plan, []UpdateTarget{*target}, false); err != nil {
 				return err
 			}
 			return validateCatalogTarget(root, target.Path, target.CatalogFile)
@@ -124,7 +124,7 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		result.OutcomeUnknown = !result.Success
 		applyUpdateResult(target, result)
 		target.ChangedFiles = []string{target.CatalogFile}
-		return true
+		return result.Started
 	}
 
 	command, err := targetCommand(*target)
@@ -133,7 +133,7 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		return false
 	}
 	result := updater.RunUpdate(ctx, target.Path, command, func() error {
-		if err := checkBaseline(ctx, plan, false); err != nil {
+		if err := checkBaseline(ctx, plan, []UpdateTarget{*target}, false); err != nil {
 			return err
 		}
 		return validateManifestTarget(root, target.Path)

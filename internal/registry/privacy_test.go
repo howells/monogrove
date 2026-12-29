@@ -276,3 +276,20 @@ snapshots:
 		})
 	}
 }
+
+// The scanned folder can be one package of a workspace, whose settings apply to it.
+func TestSettingsAboveTheScannedFolderCount(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	outer := realTempDir(t)
+	writeSettings(t, outer, map[string]string{".npmrc": "@acme:registry=https://npm.acme.test\n"})
+	root := filepath.Join(outer, "packages", "web")
+	client := New(WithNPMConfigFromRoot(root), WithoutCache())
+	client.UseProjects([]scanner.Project{{Path: root, Dependencies: []scanner.Dependency{{Name: "@acme/ui"}, {Name: "@types/node"}}}}, nil)
+	if client.AdvisoryLookupSkipReason("@acme/ui") == nil {
+		t.Error("@acme/ui would be looked up")
+	}
+	if err := client.AdvisoryLookupSkipReason("@types/node"); err != nil {
+		t.Errorf("@types/node: %v", err)
+	}
+}

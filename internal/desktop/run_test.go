@@ -332,6 +332,49 @@ func TestAnEditMadeDuringARunStopsTheRestOfIt(t *testing.T) {
 	}
 }
 
+func TestAPackageManagersOwnWorkspaceIsRespected(t *testing.T) {
+	const member = `{"packageManager":"pnpm@9.0.0","dependencies":{"lib":"^1.0.0"}}`
+	const packages = "packages:\n  - packages/*\n"
+	for name, files := range map[string]map[string]string{
+		"a pattern leads outside":    {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - ../other\n"},
+		"a brace leads outside":      {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - '{packages,..}/other'\n"},
+		"the root has no manifest":   {"mono/web/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - '*'\n"},
+		"a member has a linked lock": {"mono/package.json": member, "mono/pnpm-workspace.yaml": packages, "mono/packages/ui/package.json": member, "mono/packages/ui/pnpm-lock.yaml": "linked"},
+		"a workspace is in another":  {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - tools/*\n", "mono/tools/web/package.json": member, "mono/tools/web/pnpm-workspace.yaml": packages},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeUpdate(t, "pnpm", "")
+			for file, contents := range files {
+				f.write(f.path(file), contents)
+				if contents == "linked" {
+					if err := os.Link(f.path(file), filepath.Join(t.TempDir(), "other")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			f.scan()
+			if _, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"}); !hasCode(err, ErrorCodeRefused) && !hasCode(err, ErrorCodeUnsafePath) {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestSettingsAddedByACommandStopTheNext(t *testing.T) {
+	f := newFakeUpdate(t, "pnpm", "echo 'registries: {default: https://elsewhere.invalid}' > pnpm-workspace.yaml")
+	f.write(f.path("a", "package.json"), `{"packageManager":"pnpm@9.0.0","dependencies":{"lib":"^1.0.0","other":"^1.0.0"}}`)
+	f.scan()
+	req := ProjectUpdateRequest{Projects: []string{"a"}}
+	plan, err := f.service.DryRunProjectUpdateAll(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.PlanID = plan.PlanID
+	if _, err := f.service.RunProjectUpdateAll(t.Context(), req, nil); err != nil || strings.Count(f.read(f.calls), "\n") != 1 {
+		t.Errorf("error = %v, calls = %q, want only the first", err, f.read(f.calls))
+	}
+}
+
 func TestAWorkspaceAboveTheProjectsFolderIsNotChanged(t *testing.T) {
 	f := newFakeUpdate(t, "npm", "", "outer/packages/web")
 	f.write(f.path("outer", "package.json"), `{"workspaces":["packages/*"]}`)
@@ -366,12 +409,15 @@ func TestALockfileWithAnotherNameIsNotChanged(t *testing.T) {
 func TestAPlanStopsWhenItsSurroundingsChange(t *testing.T) {
 	for name, tc := range map[string]struct{ file, contents string }{
 		"a package joins the workspace": {"mono/packages/added/package.json", `{"name":"added"}`},
+		"a package joins deeper down":   {"mono/apps/group/added/package.json", `{"name":"added"}`},
+		"an unreadable one is repaired": {"mono/packages/broken/package.json", `{"dependencies":{"extra":"1.0.0"}}`},
 		"pnpm settings appear above":    {"pnpm-workspace.yaml", "registries:\n  default: https://elsewhere.invalid\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeUpdate(t, "pnpm", "", "mono/packages/web")
 			f.write(f.path("mono", "package.json"), `{"packageManager":"pnpm@9.0.0"}`)
-			f.write(f.path("mono", "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+			f.write(f.path("mono", "pnpm-workspace.yaml"), "packages:\n  - '{packages,tools}/*'\n  - apps/**/*\n")
+			f.write(f.path("mono", "packages", "broken", "package.json"), "{")
 			f.scan()
 			req := f.plan(UpdateRequest{Package: "lib"})
 			f.write(f.path(tc.file), tc.contents)
@@ -382,12 +428,81 @@ func TestAPlanStopsWhenItsSurroundingsChange(t *testing.T) {
 	}
 }
 
-func TestAnotherPackageUnderTheSameNameIsNotAnUpdate(t *testing.T) {
-	f := newFakeUpdate(t, "npm", `echo '{"dependencies":{"lib":"npm:replacement@^2.0.0"}}' > package.json
-echo '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"npm:replacement@^2.0.0"}},"node_modules/lib":{"name":"replacement","version":"2.0.0"}}}' > package-lock.json`, "a")
+func TestAPlanStopsWhenItsProjectJoinsAWorkspace(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "", "group/packages/web")
+	f.service.SetRootDir(f.path("group", "packages"))
+	f.service.reg = registry.New(registry.WithoutCache(), registry.WithHTTPClient(&http.Client{Transport: latestIsTwo{}}))
 	f.scan()
-	if run := f.run(f.plan(UpdateRequest{Package: "lib"})); run.Updated != 0 {
-		t.Errorf("run = %+v", run.Projects)
+	req := f.plan(UpdateRequest{Package: "lib"})
+	f.write(f.path("group", "package.json"), `{"workspaces":["packages/*"]}`)
+	if _, err := f.service.RunUpdate(t.Context(), req, nil); !hasCode(err, ErrorCodeRefused) || f.read(f.calls) != "" {
+		t.Errorf("error = %v, calls = %q", err, f.read(f.calls))
+	}
+}
+
+func TestAnotherPackageUnderTheSameNameIsNotAnUpdate(t *testing.T) {
+	for _, wanted := range []string{"npm:replacement@^2.0.0", "^2.0.0"} { // the second is what an override leaves
+		f := newFakeUpdate(t, "npm", `echo '{"dependencies":{"lib":"`+wanted+`"}}' > package.json
+echo '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"`+wanted+`"}},"node_modules/lib":{"name":"replacement","version":"2.0.0"}}}' > package-lock.json`, "a")
+		f.scan()
+		if run := f.run(f.plan(UpdateRequest{Package: "lib"})); run.Updated != 0 {
+			t.Errorf("%s: run = %+v", wanted, run.Projects)
+		}
+	}
+}
+
+func TestARevokedPermissionCoversAFailedUpdate(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "echo '{}' > package.json; rm .npmrc; exit 1", "a")
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"dist-tags":{"latest":"2.0.0"},"versions":{"2.0.0":{}}}`)
+	}))
+	defer private.Close()
+	f.write(f.path("a", ".npmrc"), "registry="+private.URL+"\n")
+	revoked := false
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if revoked {
+			t.Error("sent to the advisory service after being revoked")
+		}
+		io.WriteString(w, `{}`)
+	}))
+	defer osv.Close()
+	f.service.reg = registry.New(registry.WithNPMConfigFromRoot(f.root), registry.WithoutCache())
+	f.service.adv = advisory.New(advisory.WithBaseURL(osv.URL), advisory.WithoutCache())
+	f.scan()
+	if err := f.service.SetAdvisoryPermission("lib", true); err != nil {
+		t.Fatal(err)
+	}
+	f.scan()
+	req := f.plan(UpdateRequest{Package: "lib"})
+	if err := NewService(f.root).SetAdvisoryPermission("lib", false); err != nil {
+		t.Fatal(err)
+	}
+	revoked = true
+	f.run(req)
+}
+
+func TestAnEditDuringACatalogUpdateIsNotAccepted(t *testing.T) {
+	// The catalog changes, but then pnpm can't start.
+	f := newFakeUpdate(t, "pnpm", "")
+	root, err := filepath.EvalSymlinks(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(root, "app", "package.json")
+	f.write(manifest, `{"packageManager":"pnpm@9.0.0","dependencies":{"lib":"catalog:","other":"^1.0.0"}}`)
+	f.write(f.path("app", "pnpm-workspace.yaml"), "catalog:\n  lib: ^1.0.0\n")
+	f.scan()
+	plan, err := f.service.DryRunProjectUpdateAll(t.Context(), ProjectUpdateRequest{Projects: []string{"app"}})
+	if err != nil || plan.Count != 2 || plan.Projects[0].CatalogFile == "" {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	before := plan.Baseline[manifest]
+	if runTarget(t.Context(), root, plan, &plan.Projects[0]) {
+		t.Error("counted as run, so edits made meanwhile would be accepted")
+	}
+	if !strings.Contains(f.read(plan.Projects[0].CatalogFile), "^2.0.0") || plan.Baseline[manifest] != before || before == "" {
+		t.Errorf("catalog = %q", f.read(plan.Projects[0].CatalogFile))
 	}
 }
 
@@ -401,6 +516,8 @@ func TestIsRequested(t *testing.T) {
 		{"2.0.0-beta.2", "2.0.0-beta.1", false},
 		{"2.1.0", "^2.0.0", true},
 		{"1.0.0", "2.0.0", false},
+		{"1.0.0", ">1.0.0", false},
+		{"1.0.0", ">=1.0.0", true},
 	} {
 		if got := isRequested(tc.version, tc.wanted); got != tc.want {
 			t.Errorf("isRequested(%q, %q) = %v", tc.version, tc.wanted, got)

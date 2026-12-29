@@ -54,10 +54,29 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 			files[filepath.Join(p.Path, "package.json")] = ""
 		}
 	}
+	workspaces := scanner.NewWorkspaces()
+	for _, target := range plan.Projects {
+		if err := checkOwner(ctx, workspaces, target); err != nil {
+			return err
+		}
+	}
 	plan.Members = map[string]string{}
 	for root := range roots {
-		if err := checkWorkspace(ctx, plan, result.Scan, root); err != nil {
+		if pattern := scanner.OutsidePattern(root); pattern != "" {
+			return newServiceError(ErrorCodeRefused, "the workspace in %s includes %q, which can be outside it; update it with its package manager", root, pattern)
+		}
+		members, err := workspaces.Members(ctx, root)
+		if err != nil {
 			return err
+		}
+		plan.Members[root] = membersHash(members)
+		for _, manifest := range members {
+			if _, scanned := result.Scan.Inputs[manifest]; !scanned && len(result.Scan.Inputs) > 0 {
+				return newServiceError(ErrorCodeStalePlan, "%s was added since the last scan; rescan before planning an update", manifest)
+			}
+			// pnpm can keep a lockfile in each package instead of one for them all.
+			files[manifest] = ""
+			files[filepath.Join(filepath.Dir(manifest), "pnpm-lock.yaml")] = ""
 		}
 		for _, name := range scanner.DependencyFiles {
 			files[filepath.Join(root, name)] = ""
@@ -141,26 +160,18 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	return nil
 }
 
-// checkWorkspace records which packages a workspace has, and refuses one that an
-// update can't be limited to.
-func checkWorkspace(ctx context.Context, plan *UpdatePlan, scan *scanner.ScanResult, root string) error {
-	outer, err := scanner.EnclosingWorkspace(ctx, scan.RootDir, root)
-	if err != nil {
-		return err
-	}
-	if outer != "" {
-		return newServiceError(ErrorCodeRefused, "%s is part of the workspace in %s, which is outside your projects folder; choose that folder to update it", root, outer)
-	}
-	members, err := scanner.WorkspaceMembers(ctx, root)
-	if err != nil {
-		return err
-	}
-	for _, manifest := range members {
-		if _, scanned := scan.Inputs[manifest]; !scanned && len(scan.Inputs) > 0 {
-			return newServiceError(ErrorCodeStalePlan, "%s was added since the last scan; rescan before planning an update", manifest)
+// checkOwner refuses a target that its package manager would count as part of
+// another workspace, because it would change that one too.
+func checkOwner(ctx context.Context, workspaces *scanner.Workspaces, target UpdateTarget) error {
+	for _, dir := range []string{target.Path, target.Workspace} {
+		root, err := workspaces.RootOf(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if root != target.Workspace {
+			return newServiceError(ErrorCodeRefused, "%s is part of the workspace in %s; choose that as your projects folder, or update it with its package manager", dir, root)
 		}
 	}
-	plan.Members[root] = membersHash(members)
 	return nil
 }
 
@@ -219,16 +230,20 @@ func dependencyHash(file string) (string, error) {
 	return scanner.InputHash(b), nil
 }
 
-// checkBaseline returns an error if anything the plan was reviewed against has
-// changed.
-func checkBaseline(ctx context.Context, plan *UpdatePlan, checkGit bool) error {
-	for root, want := range plan.Members {
-		members, err := scanner.WorkspaceMembers(ctx, root)
+// checkBaseline returns an error if anything these targets of a plan were reviewed
+// against has changed.
+func checkBaseline(ctx context.Context, plan *UpdatePlan, targets []UpdateTarget, checkGit bool) error {
+	workspaces := scanner.NewWorkspaces()
+	for _, target := range targets {
+		if err := checkOwner(ctx, workspaces, target); err != nil {
+			return err
+		}
+		members, err := workspaces.Members(ctx, target.Workspace)
 		if err != nil {
 			return err
 		}
-		if membersHash(members) != want {
-			return newServiceError(ErrorCodeStalePlan, "packages were added to or removed from %s since the dry run; run a new dry run", root)
+		if membersHash(members) != plan.Members[target.Workspace] {
+			return newServiceError(ErrorCodeStalePlan, "packages were added to or removed from %s since the dry run; run a new dry run", target.Workspace)
 		}
 	}
 	for file, want := range plan.Baseline {

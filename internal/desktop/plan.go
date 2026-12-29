@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 
 	groveapp "github.com/howells/monogrove/internal/app"
@@ -78,9 +79,9 @@ type UpdateTarget struct {
 	// OtherVersions counts the packages that use each affected version this fix
 	// was not asked to change.
 	OtherVersions map[string]int `json:"otherVersions,omitempty"`
-	// Private means the package's name was not sent to OSV.dev when the plan was
-	// made, so it isn't sent when the result is checked either.
-	Private bool `json:"private,omitempty"`
+	// Private lists the packages here that came from a source with private ones
+	// when the plan was made.
+	Private []string `json:"private,omitempty"`
 	// Workspace is the folder whose files the update may change: the monorepo,
 	// or the project itself.
 	Workspace      string               `json:"workspace,omitempty"`
@@ -171,7 +172,11 @@ func (s *Service) finishPlan(ctx context.Context, plan *UpdatePlan, result *grov
 		if target.Package == "" {
 			target.Package = plan.Package
 		}
-		target.Private = reg.AdvisoryLookupSkipReason(registryName(*target)) != nil
+		for _, name := range []string{registryName(*target), target.SecurityPackage} {
+			if name != "" && reg.MayBePrivate(name) {
+				target.Private = append(target.Private, name)
+			}
+		}
 		if fixing == "" {
 			continue
 		}
@@ -336,12 +341,8 @@ func cloneUpdatePlan(plan *UpdatePlan) *UpdatePlan {
 		return nil
 	}
 	clone := *plan
-	if plan.Baseline != nil {
-		clone.Baseline = make(map[string]string, len(plan.Baseline))
-		for k, v := range plan.Baseline {
-			clone.Baseline[k] = v
-		}
-	}
+	clone.Baseline = maps.Clone(plan.Baseline)
+	clone.Members = maps.Clone(plan.Members)
 	clone.ImpactedProjects = append([]string(nil), plan.ImpactedProjects...)
 	clone.Projects = append([]UpdateTarget(nil), plan.Projects...)
 	if plan.Selection != nil {

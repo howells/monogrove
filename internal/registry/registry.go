@@ -498,7 +498,20 @@ func (c *Client) AdvisoryLookupSkipReason(packageName string) error {
 	if c.permissions[c.permissionKey(packageName)] {
 		return nil
 	}
+	return source.privateReason(packageName)
+}
 
+// MayBePrivate reports whether a package comes from somewhere that could have
+// private ones, even if the user allowed it to be looked up.
+func (c *Client) MayBePrivate(packageName string) bool {
+	return c.sourceOf(packageName).privateReason(packageName) != nil
+}
+
+// privateReason says why a package from this source could be private, or nil.
+func (source source) privateReason(packageName string) error {
+	if source.err != nil {
+		return source.err
+	}
 	parsed, err := url.Parse(source.registry)
 	public := err == nil && isPublicNPMRegistryURL(parsed)
 	// npm only allows private packages under a scope, so being signed in says

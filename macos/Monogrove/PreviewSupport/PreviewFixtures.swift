@@ -32,7 +32,7 @@ enum PreviewFixtures {
 
     /// A small workspace for UI tests that click and type. XCTest asks macOS to
     /// serialize every accessible row each time it evaluates a query, and with 631
-    /// packages and hundreds of update targets a single `exists` check took tens
+    /// outdated packages and hundreds of update targets a single `exists` check took tens
     /// of seconds on the hosted Intel runner. Performance and screenshot tests
     /// still use `workspace`.
     static let interactionWorkspace: Snapshot = {
@@ -307,7 +307,7 @@ enum PreviewFixtures {
                 guidance: nil
             )
         }
-        let filler = (1...(631 - visible.count)).map { index in
+        let outdated = (1...(631 - visible.count)).map { index in
             PackageSpread(
                 name: index == 1 ? "zustand" : String(format: "zz-package-%03d", index),
                 latestVersion: "2.0.0",
@@ -320,6 +320,19 @@ enum PreviewFixtures {
                 guidance: nil
             )
         }
-        return visible + filler
+        let current = (1...646).map { index in
+            PackageSpread(
+                name: String(format: "zz-current-%03d", index),
+                latestVersion: "2.0.0",
+                projectCount: 1,
+                isInternal: false,
+                isCatalog: false,
+                worstSeverity: .current,
+                versionSpread: [.init(version: "2.0.0", source: "lockfile", projects: ["bakery-orders"], severity: .current)],
+                advisories: nil,
+                guidance: nil
+            )
+        }
+        return visible + outdated + current
     }()
 }

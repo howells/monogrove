@@ -14,6 +14,10 @@ import (
 	"github.com/howells/monogrove/internal/config"
 )
 
+// savedPlanVersion changes whenever a plan records more to check, so that a plan
+// saved without it isn't run.
+const savedPlanVersion = 2
+
 type savedPlan struct {
 	Version   int         `json:"version"`
 	Root      string      `json:"root"`
@@ -55,7 +59,7 @@ func (s *Service) SaveReviewedPlan(id string) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(savedPlan{Version: 1, Root: root, CreatedAt: time.Now(), Plan: plan})
+	body, err := json.Marshal(savedPlan{Version: savedPlanVersion, Root: root, CreatedAt: time.Now(), Plan: plan})
 	if err != nil {
 		return err
 	}
@@ -96,7 +100,7 @@ func (s *Service) RunSavedPlan(ctx context.Context, req UpdateRequest, progress 
 	if err != nil {
 		return nil, err
 	}
-	if saved.Version != 1 || saved.Root != root || saved.Plan == nil || saved.Plan.PlanID != req.PlanID || updatePlanID(saved.Plan) != req.PlanID || time.Since(saved.CreatedAt) > 24*time.Hour {
+	if saved.Version != savedPlanVersion || saved.Root != root || saved.Plan == nil || saved.Plan.PlanID != req.PlanID || updatePlanID(saved.Plan) != req.PlanID || time.Since(saved.CreatedAt) > 24*time.Hour {
 		return nil, newServiceError(ErrorCodeStalePlan, "reviewed plan is invalid or expired; run a new dry run")
 	}
 	s.mu.Lock()

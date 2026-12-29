@@ -146,7 +146,7 @@ func TestYarnRecordsUnusualAddresses(t *testing.T) {
 
 func TestLockedVersionsKeepWholeAddresses(t *testing.T) {
 	for _, address := range []string{"https://files.acme.test/ui-1.0.0.tgz", "file:packages/ui"} {
-		if got := cleanLockedVersion(address); got != address {
+		if _, got := cleanLockedVersion(address); got != address {
 			t.Errorf("%s became %s", address, got)
 		}
 	}

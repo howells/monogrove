@@ -772,7 +772,10 @@ func TestRunUpdateCancellationPreventsLaterTargets(t *testing.T) {
 			OldVersion: "18.0.0", NewVersion: "19.0.0", Command: "npm install react@19.0.0",
 		})
 	}
-	plan := &UpdatePlan{PlanID: "plan-cancel", Package: "react", Count: 2, Projects: targets}
+	plan := &UpdatePlan{PlanID: "plan-cancel", Package: "react", Count: 2, Projects: targets, Members: map[string]string{}}
+	for _, target := range targets {
+		plan.Members[target.Workspace] = membersHash(nil)
+	}
 	svc := NewService(root)
 	svc.lastPlan = plan
 	ctx, cancel := context.WithCancel(context.Background())
@@ -885,7 +888,8 @@ func TestValidateRegularFileWithinRootRejectsHardLinkAlias(t *testing.T) {
 
 func testUpdatePlan(id, projectDir, projectName string) *UpdatePlan {
 	return &UpdatePlan{
-		PlanID: id, Package: "react", Count: 1,
+		Members: map[string]string{projectDir: membersHash(nil)},
+		PlanID:  id, Package: "react", Count: 1,
 		Projects: []UpdateTarget{{
 			Package: "react", Workspace: projectDir, Project: projectName, Path: projectDir, PackageManager: "npm", Kind: "production",
 			OldVersion: "18.0.0", NewVersion: "19.0.0", Severity: "major",

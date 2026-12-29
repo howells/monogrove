@@ -290,11 +290,6 @@ func catalogDeclaredRange(c *catalogData, catalogName, pkg string) string {
 	return ""
 }
 
-// lernaConfig mirrors the shape of lerna.json (only the packages field).
-type lernaConfig struct {
-	Packages []string `json:"packages"`
-}
-
 // pnpmLockfile is the part of pnpm-lock.yaml that says what each project
 // installed. Before version 9, a project outside a workspace has no importers
 // and lists its dependencies at the top level instead.
@@ -356,176 +351,8 @@ type npmLockfile struct {
 }
 
 type npmLockPackage struct {
+	Name    string `json:"name"` // only when it isn't the folder's
 	Version string `json:"version"`
-}
-
-// findWorkspacePatterns reads workspace declarations from a project root.
-// Returns nil if the project isn't a monorepo. Checks (in order):
-//   - package.json's `workspaces` field (npm, yarn, bun)
-//   - pnpm-workspace.yaml (pnpm)
-//   - lerna.json (lerna)
-func findWorkspacePatterns(projectDir string, readFile func(string) ([]byte, error)) []string {
-	// 1. package.json workspaces
-	if data, err := readFile(filepath.Join(projectDir, "package.json")); err == nil {
-		var pkg packageJSON
-		if err := json.Unmarshal(data, &pkg); err == nil {
-			if patterns := pkg.WorkspacePatterns(); len(patterns) > 0 {
-				return patterns
-			}
-		}
-	}
-	// 2. pnpm-workspace.yaml
-	if data, err := readFile(filepath.Join(projectDir, "pnpm-workspace.yaml")); err == nil {
-		var pw pnpmWorkspaceFile
-		if err := yaml.Unmarshal(data, &pw); err == nil && len(pw.Packages) > 0 {
-			return pw.Packages
-		}
-	}
-	// 3. lerna.json
-	if data, err := readFile(filepath.Join(projectDir, "lerna.json")); err == nil {
-		var lerna lernaConfig
-		if err := json.Unmarshal(data, &lerna); err == nil && len(lerna.Packages) > 0 {
-			return lerna.Packages
-		}
-	}
-	return nil
-}
-
-// WorkspaceMembers returns the package.json of every package in the workspace at
-// root, in order. There are none when it isn't a workspace.
-func WorkspaceMembers(ctx context.Context, root string) ([]string, error) {
-	manifests, err := expandWorkspaceManifests(ctx, root, root, findWorkspacePatterns(root, New(root).fileReader()))
-	slices.Sort(manifests)
-	return manifests, err
-}
-
-// EnclosingWorkspace returns the folder above scanRoot whose workspace dir
-// belongs to, or nothing. A scan doesn't look there, but package managers do.
-func EnclosingWorkspace(ctx context.Context, scanRoot, dir string) (string, error) {
-	for folder := filepath.Clean(scanRoot); folder != filepath.Dir(folder); {
-		folder = filepath.Dir(folder)
-		members, err := WorkspaceMembers(ctx, folder)
-		if err != nil {
-			return "", err
-		}
-		if slices.Contains(members, filepath.Join(dir, "package.json")) {
-			return folder, nil
-		}
-	}
-	return "", nil
-}
-
-// expandWorkspaceManifests walks the workspace glob patterns of a monorepo and
-// returns the package.json paths of every workspace package found.
-//
-// Patterns like "apps/*", "packages/*", "modules/api/services/*" all work via
-// Go's filepath.Glob. Recursive suffix globstars (`packages/**`) are handled by
-// walking that subtree and collecting every package.json under it.
-//
-// Negation patterns ("!internal/private/*") are ignored, so the packages they
-// exclude are still found.
-func expandWorkspaceManifests(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) ([]string, error) {
-	var manifests []string
-	seen := make(map[string]struct{})
-
-	for _, pattern := range patterns {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if strings.HasPrefix(pattern, "!") {
-			continue // negation, skip
-		}
-		if !safeWorkspacePattern(pattern) {
-			continue
-		}
-		if strings.HasSuffix(pattern, "/**") {
-			recursive, err := recursiveWorkspaceManifests(ctx, scanRoot, monorepoRoot, strings.TrimSuffix(pattern, "/**"))
-			if err != nil {
-				return nil, err
-			}
-			for _, manifest := range recursive {
-				if _, dup := seen[manifest]; dup {
-					continue
-				}
-				seen[manifest] = struct{}{}
-				manifests = append(manifests, manifest)
-			}
-			continue
-		}
-		// filepath.Glob's "*" matches a single path segment, which is
-		// exactly what workspace patterns mean.
-		absPattern := filepath.Join(monorepoRoot, pattern)
-		matches, err := filepath.Glob(absPattern)
-		if err != nil {
-			continue
-		}
-		for _, dir := range matches {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			manifest, ok := canonicalRegularFile(scanRoot, filepath.Join(dir, "package.json"))
-			if !ok {
-				continue
-			}
-			if _, dup := seen[manifest]; dup {
-				continue
-			}
-			seen[manifest] = struct{}{}
-			manifests = append(manifests, manifest)
-		}
-	}
-	return manifests, nil
-}
-
-func recursiveWorkspaceManifests(ctx context.Context, scanRoot, monorepoRoot string, patternRoot string) ([]string, error) {
-	base, err := filepath.EvalSymlinks(filepath.Join(monorepoRoot, patternRoot))
-	if err != nil || !pathWithinRoot(scanRoot, base) {
-		return nil, nil
-	}
-	info, err := os.Stat(base)
-	if err != nil || !info.IsDir() {
-		return nil, nil
-	}
-	var manifests []string
-	err = filepath.WalkDir(base, func(path string, d os.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			return nil
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == "node_modules" || name == "vendor" || strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.Name() == "package.json" {
-			if manifest, ok := canonicalRegularFile(scanRoot, path); ok {
-				manifests = append(manifests, manifest)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return manifests, nil
-}
-
-func safeWorkspacePattern(pattern string) bool {
-	if pattern == "" || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
-		return false
-	}
-	for _, component := range strings.FieldsFunc(pattern, func(r rune) bool {
-		return r == '/' || r == '\\'
-	}) {
-		if component == ".." {
-			return false
-		}
-	}
-	return true
 }
 
 func pathWithinRoot(root, path string) bool {
@@ -616,21 +443,25 @@ type lockfileKey struct {
 }
 
 type lockfileIndex struct {
-	pnpmImporters map[string]map[string]string
-	npmImporters  map[string]map[string]string
+	pnpmImporters map[string]map[string]lockedPackage
+	npmImporters  map[string]map[string]lockedPackage
 }
+
+// lockedPackage is what a lockfile installed under some name. Its own name
+// differs for an alias.
+type lockedPackage struct{ name, version string }
 
 // lockedVersionIndex is an immutable view for one package-lock importer.
 // exact contains workspace-local versions; fallback contains root versions.
 // pnpm importers use exact only.
 type lockedVersionIndex struct {
-	exact    map[string]string
-	fallback map[string]string
+	exact    map[string]lockedPackage
+	fallback map[string]lockedPackage
 }
 
-func (i lockedVersionIndex) get(name string) string {
-	if version := i.exact[name]; version != "" {
-		return version
+func (i lockedVersionIndex) get(name string) lockedPackage {
+	if locked := i.exact[name]; locked.version != "" {
+		return locked
 	}
 	return i.fallback[name]
 }
@@ -703,13 +534,14 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		// Monorepo: add the root itself (it usually has dev tools), then
 		// expand workspace patterns and add each workspace package.json.
 		addManifest(rootManifest, projectDir)
-		workspaces, err := expandWorkspaceManifests(ctx, root, projectDir, patterns)
+		members, excluded, err := expandWorkspace(ctx, root, projectDir, patterns)
 		if err != nil {
 			return nil, err
 		}
-		for _, ws := range workspaces {
-			addManifest(ws, projectDir)
+		for _, member := range members {
+			addManifest(member, projectDir)
 		}
+		standalone = append(standalone, excluded...)
 	}
 	for _, manifest := range standalone {
 		addManifest(manifest, "")
@@ -1165,16 +997,13 @@ func newDependency(name, manifestRange string, kind DependencyKind, locked locke
 	if aliasName, _, ok := parseNpmAlias(declared); ok && aliasName != "" {
 		dep.RegistryName = aliasName
 	}
-	dep.Current, dep.Source = currentVersion(name, declared, locked)
 	dep.Unpublished = !publishedSpec(declared)
-	return dep
-}
-
-func currentVersion(name, declared string, locked lockedVersionIndex) (string, VersionSource) {
-	if version := locked.get(name); version != "" {
-		return version, VersionSourceLockfile
+	dep.Current, dep.Source = cleanVersion(declared), VersionSourceManifest
+	// An override can install another package under this name.
+	if installed := locked.get(name); installed.version != "" && (dep.Unpublished || installed.name == dep.RegistryName) {
+		dep.Current, dep.Source = installed.version, VersionSourceLockfile
 	}
-	return cleanVersion(declared), VersionSourceManifest
+	return dep
 }
 
 func loadLockfileIndex(readFile func(string) ([]byte, error), lockRoot string, pm PackageManager) *lockfileIndex {
@@ -1200,11 +1029,11 @@ func loadParsedLockfileIndex(readFile func(string) ([]byte, error), lockRoot str
 	if pm.layout() == PNPM {
 		return pnpmLockfileIndex(lock.Importers)
 	}
-	versions := make(map[string]string, len(lock.Packages))
+	packages := make(map[string]lockedPackage, len(lock.Packages))
 	for path, pkg := range lock.Packages {
-		versions[path] = pkg.Version
+		packages[path] = lockedPackage{pkg.Name, pkg.Version}
 	}
-	return npmLockfileIndex(versions)
+	return npmLockfileIndex(packages)
 }
 
 func loadPnpmLockfileIndex(readFile func(string) ([]byte, error), lockRoot string) *lockfileIndex {
@@ -1223,9 +1052,9 @@ func loadPnpmLockfileIndex(readFile func(string) ([]byte, error), lockRoot strin
 }
 
 func pnpmLockfileIndex(importers map[string]pnpmImporter) *lockfileIndex {
-	index := &lockfileIndex{pnpmImporters: make(map[string]map[string]string)}
+	index := &lockfileIndex{pnpmImporters: make(map[string]map[string]lockedPackage)}
 	for importerKey, importer := range importers {
-		locked := make(map[string]string)
+		locked := make(map[string]lockedPackage)
 		collectPnpmLockedVersions(locked, importer.Dependencies)
 		collectPnpmLockedVersions(locked, importer.DevDependencies)
 		collectPnpmLockedVersions(locked, importer.OptionalDependencies)
@@ -1234,10 +1063,10 @@ func pnpmLockfileIndex(importers map[string]pnpmImporter) *lockfileIndex {
 	return index
 }
 
-func collectPnpmLockedVersions(locked map[string]string, deps map[string]pnpmLockDependency) {
+func collectPnpmLockedVersions(locked map[string]lockedPackage, deps map[string]pnpmLockDependency) {
 	for name, dep := range deps {
-		if version := cleanLockedVersion(dep.Version); version != "" {
-			locked[name] = version
+		if installed, version := cleanLockedVersion(dep.Version); version != "" {
+			locked[name] = lockedPackage{cmp.Or(installed, name), version}
 		}
 	}
 }
@@ -1251,39 +1080,27 @@ func loadNpmLockfileIndex(readFile func(string) ([]byte, error), lockRoot string
 	if err := json.Unmarshal(data, &lock); err != nil || len(lock.Packages) == 0 {
 		return &lockfileIndex{}
 	}
-	versions := make(map[string]string, len(lock.Packages))
+	packages := make(map[string]lockedPackage, len(lock.Packages))
 	for path, pkg := range lock.Packages {
-		versions[path] = pkg.Version
+		packages[path] = lockedPackage{pkg.Name, pkg.Version}
 	}
-	return npmLockfileIndex(versions)
+	return npmLockfileIndex(packages)
 }
 
-// npmLockfileIndex takes the version at each node_modules path.
-func npmLockfileIndex(versions map[string]string) *lockfileIndex {
-	index := &lockfileIndex{npmImporters: make(map[string]map[string]string)}
-	rootVersions := make(map[string]string)
-	workspaceVersions := make(map[string]map[string]string)
-	for path, version := range versions {
-		if version == "" {
+// npmLockfileIndex takes the package at each node_modules path.
+func npmLockfileIndex(packages map[string]lockedPackage) *lockfileIndex {
+	index := &lockfileIndex{npmImporters: map[string]map[string]lockedPackage{".": {}}}
+	for path, installed := range packages {
+		importer, name, ok := strings.Cut(path, "node_modules/")
+		if installed.version == "" || !ok {
 			continue
 		}
-		if strings.HasPrefix(path, "node_modules/") {
-			rootVersions[strings.TrimPrefix(path, "node_modules/")] = version
-			continue
+		importer = cmp.Or(strings.TrimSuffix(importer, "/"), ".")
+		if index.npmImporters[importer] == nil {
+			index.npmImporters[importer] = map[string]lockedPackage{}
 		}
-		if marker := strings.Index(path, "/node_modules/"); marker > 0 {
-			importer := path[:marker]
-			name := path[marker+len("/node_modules/"):]
-			if workspaceVersions[importer] == nil {
-				workspaceVersions[importer] = make(map[string]string)
-			}
-			workspaceVersions[importer][name] = version
-		}
-	}
-
-	index.npmImporters["."] = rootVersions
-	for importer, overrides := range workspaceVersions {
-		index.npmImporters[importer] = overrides
+		installed.name = cmp.Or(installed.name, name)
+		index.npmImporters[importer][name] = installed
 	}
 	return index
 }
@@ -1432,20 +1249,21 @@ func cleanVersion(version string) string {
 
 // cleanLockedVersion returns the version a pnpm importer installed. It is written
 // as a version, with any peers after it, or as the key of another package. A
-// package from anywhere but a registry has an address instead.
-func cleanLockedVersion(ref string) string {
+// package from anywhere but a registry has an address instead. name is empty when
+// ref doesn't say.
+func cleanLockedVersion(ref string) (name, version string) {
 	if strings.HasPrefix(ref, "link:") || strings.HasPrefix(ref, "workspace:") {
-		return ""
+		return "", ""
 	}
-	version, _, _ := strings.Cut(ref, "(")
+	version, _, _ = strings.Cut(ref, "(")
 	version, _, _ = strings.Cut(version, "_")
 	if semver.IsValid("v" + version) {
-		return version
+		return "", version
 	}
-	if _, version = pnpmIdentity(ref); semver.IsValid("v" + version) {
-		return version
+	if name, version = pnpmIdentity(ref); semver.IsValid("v" + version) {
+		return name, version
 	}
-	return ref // an address
+	return "", ref // an address
 }
 
 func parseNpmAlias(version string) (packageName string, aliasRange string, ok bool) {

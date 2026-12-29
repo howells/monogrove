@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/cache"
@@ -51,8 +51,10 @@ func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces 
 }
 
 // managedFiles are the ones a package manager rewrites when it updates a package.
+// pnpm-workspace.yaml isn't one: it has settings too, and Monogrove itself makes
+// the only change to it that was reviewed.
 var managedFiles = []string{
-	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
 }
 
 // workspaceOf returns the innermost workspace that a file is in.
@@ -88,8 +90,10 @@ func usesByVersion(nodes []scanner.ResolvedNode, name string, projects []string)
 // exact version, or a range. Ranges don't match prereleases, except the one a
 // range starts with.
 func isRequested(version, wanted string) bool {
-	return version == strings.TrimLeft(wanted, "^~>=") || satisfiesRange(version, wanted)
+	return version == inclusiveOperator.ReplaceAllString(wanted, "") || satisfiesRange(version, wanted)
 }
+
+var inclusiveOperator = regexp.MustCompile(`^(\^|~|>?=)`)
 
 func advisoryIDs(advisories []advisory.Advisory) []string {
 	var ids []string
@@ -120,15 +124,17 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 	seen := map[string]bool{}
 	_, reg, adv, _ := s.loadState()
 	reg.UseProjects(scan.Projects, graph.Nodes)
-	// A failed update can remove the very lines that said a package was private,
-	// so what was private when the plan was made stays private.
+	// A failed update can remove the very lines that said a package was private.
+	// Its name isn't sent then, because permission is for the registry in them.
 	private := map[string]bool{}
 	for _, target := range run.Projects {
-		if target.Private {
-			private[registryName(target)] = true
+		for _, name := range target.Private {
+			private[name] = true
 		}
 	}
-	mayCheck := func(name string) bool { return !private[name] && reg.AdvisoryLookupSkipReason(name) == nil }
+	mayCheck := func(name string) bool {
+		return reg.AdvisoryLookupSkipReason(name) == nil && (!private[name] || reg.MayBePrivate(name))
+	}
 	for _, target := range run.Projects {
 		if target.SecurityPackage != "" && !seen[target.SecurityPackage] && mayCheck(target.SecurityPackage) {
 			names = append(names, target.SecurityPackage)

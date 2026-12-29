@@ -350,7 +350,7 @@ func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, erro
 		if err != nil {
 			return err
 		}
-		workspaces, err := expandWorkspaceManifests(context.Background(), canonicalRoot, canonicalRoot, patterns)
+		workspaces, _, err := expandWorkspace(context.Background(), canonicalRoot, canonicalRoot, patterns)
 		if err != nil {
 			return err
 		}
