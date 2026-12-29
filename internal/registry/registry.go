@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,12 +62,14 @@ type Client struct {
 	permissionMu    sync.RWMutex
 	permissions     map[string]bool
 	permissionError error
-	httpClient      *http.Client // The HTTP client to use for requests
-	baseURL         string       // npm registry URL
-	npmConfig       npmConfig
-	registriesMu    sync.RWMutex
-	registries      map[string]string // package name → registry its projects use
-	cache           *cache.Store
+	httpClient      *http.Client      // The HTTP client to use for requests
+	baseURL         string            // npm registry URL
+	rootDir         string            // the scanned folder, empty when no settings are read
+	settingsMu      sync.RWMutex      // for the next two, which UseProjects replaces
+	npmConfig       npmConfig         // the settings of the user and of the scanned folder
+	sources         map[string]source // package name → where its projects get it
+	cache           *cache.Store[cache.Package]
+	releases        *cache.Store[Release]
 	concurrency     int
 	githubMu        sync.Mutex
 	githubResumes   time.Time // when GitHub takes requests again after refusing one
@@ -77,8 +81,13 @@ type FetchManyResult struct {
 	Errors   map[string]error
 }
 
-// CacheKey scopes registry metadata to the registry URL that produced it.
+// CacheKey scopes registry metadata to the registry URL that produced it. A
+// password in the URL stays out of the key, which is written to disk.
 func CacheKey(registryURL string, packageName string) string {
+	if parsed, err := url.Parse(registryURL); err == nil && parsed.User != nil {
+		parsed.User = nil
+		registryURL = parsed.String()
+	}
 	return strings.TrimRight(registryURL, "/") + "\n" + packageName
 }
 
@@ -99,28 +108,34 @@ func WithBaseURL(baseURL string) Option {
 	}
 }
 
-// WithNPMConfigFromRoot honors registry selection from the workspace root's
-// .npmrc. UseRegistries adds what each project selects. Authentication and
-// environment expansion are accepted only from the user's ~/.npmrc so
-// repository-controlled files cannot capture ambient credentials during an
-// automatic scan.
+// WithNPMConfigFromRoot uses the package-manager settings of the user and of the
+// scanned folder. UseProjects adds those of each project.
 func WithNPMConfigFromRoot(rootDir string) Option {
 	return func(c *Client) {
-		c.npmConfig = loadNPMConfig(rootDir)
+		c.rootDir = rootDir
+		// The scanner's project paths are absolute, with no symlinks in them.
+		if absolute, err := filepath.Abs(rootDir); err == nil {
+			c.rootDir = absolute
+		}
+		if resolved, err := filepath.EvalSymlinks(c.rootDir); err == nil {
+			c.rootDir = resolved
+		}
+		c.npmConfig = loadNPMConfig(c.rootDir)
 	}
 }
 
 // WithCache replaces the cache store.
-func WithCache(store *cache.Store) Option {
+func WithCache(store *cache.Store[cache.Package]) Option {
 	return func(c *Client) {
 		c.cache = store
 	}
 }
 
-// WithoutCache disables registry caching.
+// WithoutCache disables all caching.
 func WithoutCache() Option {
 	return func(c *Client) {
 		c.cache = nil
+		c.releases = nil
 	}
 }
 
@@ -135,12 +150,18 @@ func New(opts ...Option) *Client {
 		npmConfig:   newNPMConfig(),
 		concurrency: defaultConcurrency,
 	}
-	if store, err := cache.NewDefault(defaultCacheTTL); err == nil {
+	if store, err := cache.Open[cache.Package]("registry-cache.json", defaultCacheTTL); err == nil {
 		c.cache = store
+	}
+	if store, err := cache.Open[Release]("release-cache.json", defaultCacheTTL); err == nil {
+		c.releases = store
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
+	httpClient := *c.httpClient
+	httpClient.CheckRedirect = c.checkRedirect
+	c.httpClient = &httpClient
 	prefs, err := config.LoadReviewPreferences()
 	c.permissionError = err
 	if err == nil {
@@ -177,9 +198,7 @@ type npmAbbreviatedResponse struct {
 func computeMajorTips(versions map[string]json.RawMessage) map[int]string {
 	tips := make(map[int]string)
 	for v := range versions {
-		// Skip prereleases, which semver marks with a hyphen
-		// (e.g. "6.0.0-beta.1", "5.0.0-rc.2").
-		if strings.Contains(v, "-") {
+		if !semver.IsValid("v"+v) || semver.Prerelease("v"+v) != "" {
 			continue
 		}
 		// First dotted component is the major version.
@@ -202,28 +221,40 @@ func computeMajorTips(versions map[string]json.RawMessage) map[int]string {
 
 // FetchLatest looks up one package's latest version.
 func (c *Client) FetchLatest(ctx context.Context, packageName string) (*PackageInfo, error) {
-	return c.fetchLatest(ctx, packageName, true)
+	result, err := c.FetchMany(ctx, []string{packageName}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return result.Packages[packageName], result.Errors[packageName]
 }
 
-func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache bool) (*PackageInfo, error) {
+func (c *Client) cached(ctx context.Context, packageName string) (*PackageInfo, bool) {
+	if c.cache == nil || cache.Forced(ctx) {
+		return nil, false
+	}
+	entry, ok := c.cache.Get(CacheKey(c.registryFor(packageName), packageName))
+	return packageInfo(packageName, entry), ok
+}
+
+func packageInfo(name string, entry cache.Package) *PackageInfo {
+	return &PackageInfo{
+		Name:          name,
+		LatestVersion: entry.LatestVersion,
+		MajorTips:     entry.MajorTips,
+		Versions:      entry.Versions,
+		FetchedAt:     entry.FetchedAt,
+	}
+}
+
+func (c *Client) fetch(ctx context.Context, packageName string) (*PackageInfo, error) {
 	if err := updater.ValidatePackageName(packageName); err != nil {
 		return nil, err
 	}
-	registryURL := c.registryFor(packageName)
-	cacheKey := CacheKey(registryURL, packageName)
-	if c.cache != nil && !cache.Forced(ctx) {
-		if entry, ok := c.cache.Get(cacheKey); ok && len(entry.MajorTips) > 0 && len(entry.Versions) > 0 {
-			// An entry without MajorTips or Versions came from an older cache
-			// format, so it is fetched again.
-			return &PackageInfo{
-				Name:          packageName,
-				LatestVersion: entry.LatestVersion,
-				MajorTips:     entry.MajorTips,
-				Versions:      entry.Versions,
-				FetchedAt:     entry.FetchedAt,
-			}, nil
-		}
+	source := c.sourceOf(packageName)
+	if source.err != nil {
+		return nil, source.err
 	}
+	registryURL := source.registry
 
 	// Build the request URL. Scoped packages like @howells/lint need
 	// URL encoding: @howells/lint → @howells%2flint
@@ -237,15 +268,8 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 
 	// Ask for the abbreviated metadata, which is much smaller.
 	req.Header.Set("Accept", "application/vnd.npm.install-v1+json")
-	authToken := c.npmConfig.authTokenFor(registryURL)
-	if authToken != "" {
-		if !registryAllowsCredentials(registryURL) {
-			return nil, fmt.Errorf(
-				"refusing to send registry credentials over an insecure connection to %s",
-				registryHost(registryURL),
-			)
-		}
-		req.Header.Set("Authorization", "Bearer "+authToken)
+	if err := c.authorize(req, registryURL); err != nil {
+		return nil, err
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -255,7 +279,7 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 404 {
-		if authToken == "" && strings.HasPrefix(packageName, "@") {
+		if req.Header.Get("Authorization") == "" && strings.HasPrefix(packageName, "@") {
 			return nil, fmt.Errorf("package %s not found on %s (404); private scoped packages may need npm auth", packageName, registryHost(registryURL))
 		}
 		return nil, fmt.Errorf("package %s not found on %s (404)", packageName, registryHost(registryURL))
@@ -296,23 +320,55 @@ func (c *Client) fetchLatest(ctx context.Context, packageName string, writeCache
 		return nil, fmt.Errorf("no 'latest' dist-tag for %s", packageName)
 	}
 
-	info := &PackageInfo{
+	return &PackageInfo{
 		Name:          packageName,
 		LatestVersion: latest,
 		MajorTips:     computeMajorTips(npmResp.Versions),
 		Versions:      stableVersions(npmResp.Versions),
 		FetchedAt:     time.Now(),
+	}, nil
+}
+
+// authorize adds the user's credential for a registry to a request. It refuses
+// to send one, or a password in the address, where others could read it.
+func (c *Client) authorize(req *http.Request, registryURL string) error {
+	header := c.settings().authorizationFor(registryURL)
+	if header == "" && req.URL.User == nil {
+		return nil
 	}
-	if writeCache && c.cache != nil {
-		_ = c.cache.Set(cache.Entry{
-			Name:          cacheKey,
-			LatestVersion: info.LatestVersion,
-			MajorTips:     info.MajorTips,
-			Versions:      info.Versions,
-			FetchedAt:     info.FetchedAt,
-		})
+	if !registryAllowsCredentials(registryURL) {
+		return fmt.Errorf(
+			"refusing to send registry credentials over an insecure connection to %s",
+			registryHost(registryURL),
+		)
 	}
-	return info, nil
+	if header != "" {
+		req.Header.Set("Authorization", header)
+	}
+	return nil
+}
+
+// settings returns the settings of the user and of the scanned folder. They are
+// replaced when they change, never edited.
+func (c *Client) settings() npmConfig {
+	c.settingsMu.RLock()
+	defer c.settingsMu.RUnlock()
+	return c.npmConfig
+}
+
+// checkRedirect keeps a credential with the registry it is for. By itself Go
+// would also send it to other registries on the same server, to that server's
+// subdomains, and without encryption. It would name the package in Referer too.
+func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	req.Header.Del("Referer")
+	address := req.URL.String()
+	if req.Header.Get("Authorization") != c.settings().authorizationFor(address) || !registryAllowsCredentials(address) {
+		req.Header.Del("Authorization")
+	}
+	return nil
 }
 
 func registryHost(registryURL string) string {
@@ -353,7 +409,7 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 		mu     sync.Mutex
 		wg     sync.WaitGroup
 		jobs   = make(chan string)
-		fresh  []cache.Entry
+		fresh  = map[string]cache.Package{}
 		result = &FetchManyResult{
 			Packages: make(map[string]*PackageInfo),
 			Errors:   make(map[string]error),
@@ -375,24 +431,31 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 		go func() {
 			defer wg.Done()
 			for pkgName := range jobs {
-				info, err := c.fetchLatest(ctx, pkgName, false)
+				info, cached := c.cached(ctx, pkgName)
+				var err error
+				if !cached {
+					info, err = c.fetch(ctx, pkgName)
+				}
+				key := CacheKey(c.registryFor(pkgName), pkgName)
 				mu.Lock()
-				if err != nil {
+				switch {
+				case err != nil:
 					result.Errors[pkgName] = err
 					if c.cache != nil {
-						if old, ok := c.cache.GetAny(CacheKey(c.registryFor(pkgName), pkgName)); ok {
-							result.Packages[pkgName] = &PackageInfo{Name: pkgName, LatestVersion: old.LatestVersion, MajorTips: old.MajorTips, Versions: old.Versions, FetchedAt: old.FetchedAt}
+						if old, ok := c.cache.GetAny(key); ok {
+							result.Packages[pkgName] = packageInfo(pkgName, old)
 						}
 					}
-				} else {
+				default:
 					result.Packages[pkgName] = info
-					fresh = append(fresh, cache.Entry{
-						Name:          CacheKey(c.registryFor(pkgName), pkgName),
-						LatestVersion: info.LatestVersion,
-						MajorTips:     info.MajorTips,
-						Versions:      info.Versions,
-						FetchedAt:     info.FetchedAt,
-					})
+					if !cached {
+						fresh[key] = cache.Package{
+							LatestVersion: info.LatestVersion,
+							MajorTips:     info.MajorTips,
+							Versions:      info.Versions,
+							FetchedAt:     info.FetchedAt,
+						}
+					}
 				}
 				done++
 				if progressFn != nil {
@@ -416,7 +479,8 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 
 	wg.Wait()
 	if c.cache != nil {
-		_ = c.cache.SetMany(fresh)
+		// The lookups worked, so not being able to keep them is no failure.
+		_ = c.cache.Set(fresh)
 	}
 	return result, nil
 }
@@ -430,24 +494,24 @@ func (c *Client) AdvisoryLookupSkipReason(packageName string) error {
 	if err := updater.ValidatePackageName(packageName); err != nil {
 		return ErrAdvisoryInvalidPackage
 	}
-	registryURL := c.registryFor(packageName)
+	source := c.sourceOf(packageName)
 	c.permissionMu.RLock()
 	defer c.permissionMu.RUnlock()
-	if err := c.permissionLoadError(); err != nil {
+	if err := cmp.Or(source.err, c.permissionLoadError()); err != nil {
 		return err
 	}
 	if c.permissions[c.permissionKey(packageName)] {
 		return nil
 	}
 
-	parsed, err := url.Parse(registryURL)
+	parsed, err := url.Parse(source.registry)
 	public := err == nil && isPublicNPMRegistryURL(parsed)
 	// npm only allows private packages under a scope, so being signed in says
 	// nothing about a name without one.
 	if public && !strings.HasPrefix(packageName, "@") {
 		return nil
 	}
-	if c.npmConfig.authTokenFor(registryURL) != "" {
+	if source.signedIn {
 		return ErrAdvisoryAuthenticatedRegistry
 	}
 	if !public {

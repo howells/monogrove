@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -64,6 +65,11 @@ func Load(
 	// always sees the complete workspace.
 	allProjects := append([]scanner.Project(nil), scanResult.Projects...)
 
+	// Any project can show that a package is private, even one that was filtered
+	// out, so all of them say where packages come from.
+	graph := scanner.ResolvedGraph(allProjects)
+	reg.UseProjects(allProjects, graph.Nodes)
+
 	if len(projectFilter) > 0 {
 		allow := make(map[string]struct{}, len(projectFilter))
 		for _, name := range projectFilter {
@@ -76,10 +82,20 @@ func Load(
 			}
 		}
 		scanResult.Projects = filtered
+		scanResult.TotalDeps, scanResult.UniqueDeps = scanner.CountDependencies(filtered)
+		graph.Nodes = slices.DeleteFunc(graph.Nodes, func(node scanner.ResolvedNode) bool {
+			_, ok := allow[node.Project]
+			return !ok
+		})
+		graph.Coverage = slices.DeleteFunc(graph.Coverage, func(coverage scanner.GraphCoverage) bool {
+			_, ok := allow[coverage.Project]
+			return !ok
+		})
+	} else {
+		for _, skipped := range scanResult.Skipped {
+			graph.Coverage = append(graph.Coverage, scanner.GraphCoverage{Project: skipped.Path, Status: "unreadable", Reason: skipped.Reason})
+		}
 	}
-
-	graph := scanner.ResolvedGraph(scanResult.Projects)
-	reg.UseRegistries(registry.PackageRegistries(scanResult.Projects, graph.Nodes))
 	pkgNames := PackageNames(scanResult)
 	advisoryNames := pkgNames
 	skippedAdvisories := map[string]error(nil)
@@ -111,7 +127,6 @@ func Load(
 		fetchResult *registry.FetchManyResult
 		advResult   *advisory.FetchManyResult
 		regErr      error
-		advErr      error
 		wg          sync.WaitGroup
 	)
 	wg.Add(1)
@@ -123,7 +138,9 @@ func Load(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			advResult, advErr = adv.FetchMany(ctx, advisoryNames, nil)
+			// A failed lookup isn't fatal: severity still comes from version
+			// drift. Each package's error is in the result.
+			advResult, _ = adv.FetchMany(ctx, advisoryNames, nil)
 		}()
 	}
 	wg.Wait()
@@ -134,7 +151,6 @@ func Load(
 	if regErr != nil {
 		return nil, regErr
 	}
-	// advErr isn't fatal: with OSV down, severity still comes from version drift.
 
 	var advData map[string][]advisory.Advisory
 	var advErrors map[string]error
@@ -142,7 +158,6 @@ func Load(
 		advData = advResult.Advisories
 		advErrors = advResult.Errors
 	}
-	_ = advErr // recorded indirectly via advErrors per package
 
 	analyzer.Analyze(scanResult, fetchResult.Packages, advData)
 	now := time.Now().UTC()
@@ -183,7 +198,9 @@ func Load(
 				dep.RegistryCheck.Status = "failed"
 				dep.RegistryCheck.Reason = err.Error()
 				dep.RegistryCheck.Stale = dep.RegistryCheck.LastSuccess != nil
-				dep.Severity = scanner.Unknown
+				if dep.Severity != scanner.Critical { // an advisory still applies
+					dep.Severity = scanner.Unknown
+				}
 			}
 			dep.AdvisoryCheck = scanner.Check{Status: "unresolved", Reason: "No supported lockfile gives the installed version", LastAttempt: now}
 			if dep.Source == scanner.VersionSourceLockfile {
@@ -192,10 +209,29 @@ func Load(
 
 		}
 	}
-	releases := []registry.Release{}
+	return &LoadResult{
+		Coverage:       graph.Coverage,
+		Findings:       BuildFindings(graph, advData, advisoryChecks, fetchResult.Packages),
+		AdvisoryChecks: advisoryChecks,
+		Scan:           scanResult,
+		AllProjects:    allProjects,
+		RegistryData:   fetchResult.Packages,
+		RegistryErrors: fetchResult.Errors,
+		AdvisoryData:   advData,
+		AdvisoryErrors: advErrors,
+		AdvisorySkips:  skippedAdvisories,
+		Stats:          analyzer.ComputeStats(scanResult),
+		Spreads:        analyzer.BuildPackageSpreads(scanResult),
+	}, nil
+}
+
+// LoadReleases adds the release notes of every available update to result. It is
+// separate from Load because it makes a request for each outdated package, and
+// only reviews show the notes.
+func LoadReleases(ctx context.Context, reg *registry.Client, result *LoadResult) {
 	candidates := map[string]string{}
 	majors := map[string]bool{}
-	for _, p := range scanResult.Projects {
+	for _, p := range result.Scan.Projects {
 		for _, d := range p.Dependencies {
 			if d.Drift > scanner.Current && d.Latest != "" {
 				name := d.RegistryPackageName()
@@ -204,32 +240,38 @@ func Load(
 			}
 		}
 	}
+	releases := []registry.Release{}
 	jobs := make(chan string)
-	var releaseMu sync.Mutex
-	var releaseWorkers sync.WaitGroup
+	var mu sync.Mutex
+	var workers sync.WaitGroup
 	for range 4 {
-		releaseWorkers.Add(1)
+		workers.Add(1)
 		go func() {
-			defer releaseWorkers.Done()
+			defer workers.Done()
 			for name := range jobs {
 				release := reg.ReleaseEvidence(ctx, name, candidates[name])
 				release.ReviewCandidate = majors[name] || NotableRelease(release.Excerpt)
-				releaseMu.Lock()
+				mu.Lock()
 				releases = append(releases, release)
-				releaseMu.Unlock()
+				mu.Unlock()
 			}
 		}()
 	}
+send:
 	for name := range candidates {
-		jobs <- name
+		select {
+		case jobs <- name:
+		case <-ctx.Done():
+			break send
+		}
 	}
 	close(jobs)
-	releaseWorkers.Wait()
+	workers.Wait()
 	sort.Slice(releases, func(i, j int) bool { return releases[i].Package < releases[j].Package })
 	prefs, prefErr := config.LoadReviewPreferences()
 	for i := range releases {
 		r := &releases[i]
-		for _, p := range scanResult.Projects {
+		for _, p := range result.Scan.Projects {
 			for _, d := range p.Dependencies {
 				if d.RegistryPackageName() != r.Package || d.Drift <= scanner.Current {
 					continue
@@ -241,18 +283,7 @@ func Load(
 			}
 		}
 	}
-	return &LoadResult{Releases: releases,
-		Coverage: graph.Coverage, Findings: BuildFindings(graph, advData, advisoryChecks, fetchResult.Packages), AdvisoryChecks: advisoryChecks,
-		Scan:           scanResult,
-		AllProjects:    allProjects,
-		RegistryData:   fetchResult.Packages,
-		RegistryErrors: fetchResult.Errors,
-		AdvisoryData:   advData,
-		AdvisoryErrors: advErrors,
-		AdvisorySkips:  skippedAdvisories,
-		Stats:          analyzer.ComputeStats(scanResult),
-		Spreads:        analyzer.BuildPackageSpreads(scanResult),
-	}, nil
+	result.Releases = releases
 }
 
 // PackageNames returns unique registry-backed package names from a scan result.

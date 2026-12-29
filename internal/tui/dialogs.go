@@ -4,55 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/howells/monogrove/internal/updater"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/howells/monogrove/internal/scanner"
 )
-
-// renderUpdateDialog asks for confirmation before an update: of one package in
-// one project, of every dependency in a project, or of one package across
-// several projects.
-func (m Model) renderUpdateDialog() string {
-	if len(m.pendingUpdates) > 0 {
-		return m.renderBatchUpdateDialog()
-	}
-
-	t := m.updateTarget
-	var content string
-	if t.updateAll {
-		cmd := updater.BuildUpdateAllCommand(t.pm)
-		content = fmt.Sprintf(
-			"update all dependencies in %s?\n\n"+
-				"command: %s\n"+
-				"package manager scripts may run.\n\n"+
-				"%s yes  %s no",
-			t.projectName,
-			dimStyle.Render(cmd.String()),
-			accentBoldStyle.Render("[y]"),
-			accentBoldStyle.Render("[n]"),
-		)
-	} else {
-		cmd, err := updater.BuildUpdateCommandForDependencySpec(t.pm, t.kind, t.packageName, t.registryName, "latest")
-		if err != nil {
-			return dialogStyle.Render(errorStyle.Render(err.Error()))
-		}
-		content = fmt.Sprintf(
-			"update %s in %s?\n"+
-				"%s → %s   %s\n\n"+
-				"command: %s\n"+
-				"package manager scripts may run.\n\n"+
-				"%s yes  %s no",
-			t.packageName,
-			t.projectName,
-			t.oldVersion,
-			t.newVersion,
-			SeverityTag(t.severity.String()),
-			dimStyle.Render(cmd.String()),
-			accentBoldStyle.Render("[y]"),
-			accentBoldStyle.Render("[n]"),
-		)
-	}
-
-	return dialogStyle.Render(content)
-}
 
 // renderUpdatePicker draws the list of projects to choose from after the user
 // presses `u` on a package. The confirmation follows it.
@@ -95,7 +49,7 @@ func (m Model) renderUpdatePicker() string {
 			truncate(target.projectName, 22),
 			target.oldVersion,
 			target.newVersion,
-			SeverityTag(target.severity.String()),
+			SeverityTag(scanner.SeverityLabel(target.severity, target.security)),
 		)
 		b.WriteString(line)
 		b.WriteString("\n")
@@ -122,68 +76,84 @@ func (m Model) renderUpdatePicker() string {
 	return dialogStyle.Render(b.String())
 }
 
-// renderBatchUpdateDialog confirms updating one package in the projects chosen
-// in the picker.
-func (m Model) renderBatchUpdateDialog() string {
-	packageName := m.pendingUpdates[0].packageName
-	selectedCount := len(m.pendingUpdates)
+// renderPlan shows every command before any of them runs.
+func (m Model) renderPlan() string {
+	lines := m.planLines()
+	rows := m.planRows()
+	end := min(m.planScroll+rows, len(lines))
+
 	var b strings.Builder
-
-	b.WriteString(fmt.Sprintf("update %s in %d projects?\n\n", packageName, selectedCount))
-
-	for i, target := range m.pendingUpdates {
-		if i >= 8 {
-			b.WriteString(dimStyle.Render(fmt.Sprintf("  …and %d more\n", selectedCount-i)))
-			break
-		}
-		b.WriteString(fmt.Sprintf(
-			"  %-22s %s → %s   %s\n",
-			truncate(target.projectName, 22),
-			target.oldVersion,
-			target.newVersion,
-			SeverityTag(target.severity.String()),
-		))
+	b.WriteString(" " + focusedTextStyle.Render(m.planTitle()) + "\n\n")
+	b.WriteString(strings.Join(lines[m.planScroll:end], "\n"))
+	b.WriteString("\n\n")
+	b.WriteString(dimStyle.Render(strings.Join(m.wrap(" "+m.plan.Verification), "\n")) + "\n\n")
+	b.WriteString(fmt.Sprintf(" %s run  %s cancel", accentBoldStyle.Render("[y]"), accentBoldStyle.Render("[n]")))
+	if len(lines) > rows {
+		b.WriteString(fmt.Sprintf("  %s scroll", accentBoldStyle.Render("[↑↓]")))
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  lines %d-%d of %d", m.planScroll+1, end, len(lines))))
 	}
-
-	b.WriteString("\n")
-	b.WriteString("each selected project runs its package manager command.\n")
-	b.WriteString("package manager scripts may run.\n\n")
-	b.WriteString(fmt.Sprintf(
-		"%s yes  %s no",
-		accentBoldStyle.Render("[y]"),
-		accentBoldStyle.Render("[n]"),
-	))
-
-	return dialogStyle.Render(b.String())
+	return b.String()
 }
 
-// renderHelp draws the full-screen help overlay.
+func (m Model) planTitle() string {
+	updates := countLabel(m.plan.Count, "command", "commands")
+	if len(m.plan.ProjectScope) > 0 {
+		return fmt.Sprintf("update everything in %s: %s", m.plan.ProjectScope[0], updates)
+	}
+	return fmt.Sprintf("update %s: %s", m.plan.Package, updates)
+}
+
+// planLines lists what changes and the command that does it, wrapped to the
+// window so that no part of a command is hidden.
+func (m Model) planLines() []string {
+	var lines []string
+	for _, target := range m.plan.Projects {
+		name := target.Project
+		if len(m.plan.ProjectScope) > 0 {
+			name = target.Package
+		}
+		lines = append(lines, m.wrap(fmt.Sprintf("  %s  %s → %s", name, target.OldVersion, target.NewVersion))...)
+		for _, line := range m.wrap("    " + target.Command) {
+			lines = append(lines, dimStyle.Render(line))
+		}
+	}
+	return lines
+}
+
+// planRows is how many plan lines fit. The title, rule, heading, note and keys
+// take the other rows.
+func (m Model) planRows() int {
+	note := len(m.wrap(" " + m.plan.Verification))
+	return max(m.height-chromeRows-4-note, 1)
+}
+
+// wrap breaks text to the window's width.
+func (m Model) wrap(text string) []string {
+	return strings.Split(ansi.Wrap(text, m.widthOrDefault()-1, ""), "\n")
+}
+
+// renderHelp draws the full-screen help. It has no border, so that all of it
+// fits in 24 rows.
 func (m Model) renderHelp() string {
-	help := `
-  navigation
-  ──────────
-  ↑/k ↓/j     move up/down through packages
+	sections := []struct{ title, keys string }{
+		{"navigation", `  ↑/k ↓/j     move up/down through packages
   pgup pgdn   jump 10 items
   tab         next scope (outdated → all → internal)
   shift+tab   previous scope
   1 2 3       jump directly to outdated / all / internal
   /           filter packages
-  esc         close filter or dialog
-
-  actions
-  ───────
-  enter or u  update focused package (opens project picker)
+  esc         clear the filter or close a dialog`},
+		{"actions", `  enter or u  update focused package (opens project picker)
   U           update every dependency in the focused project
   o           open focused project in $VISUAL, $EDITOR or VS Code
   s           rescan projects
-  r           change projects folder
-
-  general
-  ───────
-  ?           toggle this help
-  q           quit
-
-  press any key to close`
-
-	return dialogStyle.Render(help)
+  r           change projects folder`},
+		{"general", `  q           quit
+  any key     close this help`},
+	}
+	parts := make([]string, 0, len(sections))
+	for _, section := range sections {
+		parts = append(parts, " "+focusedTextStyle.Render(section.title)+"\n"+section.keys)
+	}
+	return strings.Join(parts, "\n\n")
 }

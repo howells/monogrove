@@ -1,9 +1,10 @@
 package desktop
 
 import (
-	"golang.org/x/mod/semver"
 	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 // satisfiesRange handles common npm stable ranges. Unsupported syntax returns

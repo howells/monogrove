@@ -136,11 +136,11 @@ private struct UpdatePlanView: View {
             .padding(.horizontal, MonogroveMetrics.Layout.edge)
             .frame(height: MonogroveMetrics.Layout.bandHeight)
             Divider()
-            if plan.impactedProjects != nil || !(plan.gitStatus ?? [:]).isEmpty {
-                PlanEvidence(plan: plan)
-                Divider()
-            }
             ScrollView {
+                if !plan.otherAffectedProjects.isEmpty || !plan.foldersByGitStatus.isEmpty {
+                    PlanEvidence(plan: plan)
+                    Divider()
+                }
                 LazyVStack(spacing: 0) {
                     ForEach(plan.projects) { target in
                         PlanTargetRow(target: target, showsPackage: !isSinglePackage)
@@ -440,33 +440,28 @@ private struct PlanEvidence: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let affected = plan.impactedProjects, !affected.isEmpty {
+            if !plan.otherAffectedProjects.isEmpty {
                 InspectorNotice(
                     systemImage: "point.3.connected.trianglepath.dotted",
-                    text: "Shared dependency also used by " + affected.joined(separator: ", "),
+                    text: "Shares a lockfile with " + plan.otherAffectedProjects.formatted(.list(type: .and)),
                     tone: .major
                 )
             }
-            let status = plan.gitStatus ?? [:]
-            if !status.isEmpty {
+            ForEach(plan.foldersByGitStatus, id: \.status) { group in
+                InspectorNotice(systemImage: "doc.badge.ellipsis", text: group.status)
+                    .padding(.bottom, -4)
                 VStack(alignment: .leading, spacing: 4) {
-                    InspectorNotice(systemImage: "doc.badge.ellipsis", text: "Git status", tone: .unknown)
-                        .padding(.bottom, -6)
-                    ForEach(status.keys.sorted(), id: \.self) { path in
-                        HStack(spacing: 6) {
-                            Text(status[path] ?? "")
-                                .foregroundStyle(theme.muted)
-                            Text(path)
-                                .foregroundStyle(theme.secondaryInk)
-                                .lineLimit(1)
-                                .truncationMode(.head)
-                        }
-                        .font(.monogrove(size: 11, design: .monospaced))
-                        .textSelection(.enabled)
+                    ForEach(group.folders, id: \.self) { folder in
+                        Text(folder)
+                            .font(.monogrove(size: 11, design: .monospaced))
+                            .foregroundStyle(theme.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                            .textSelection(.enabled)
                     }
-                    .padding(.horizontal, MonogroveMetrics.Layout.edge)
-                    .padding(.leading, MonogroveMetrics.Layout.iconColumn + MonogroveMetrics.Layout.iconGap)
                 }
+                .padding(.horizontal, MonogroveMetrics.Layout.edge)
+                .padding(.leading, MonogroveMetrics.Layout.iconColumn + MonogroveMetrics.Layout.iconGap)
                 .padding(.bottom, 8)
             }
         }

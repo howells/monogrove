@@ -3,16 +3,19 @@
 package scanner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"golang.org/x/mod/semver"
 	"gopkg.in/yaml.v3"
 )
 
@@ -82,6 +85,15 @@ func (s UpdateSeverity) String() string {
 	default:
 		return "unknown"
 	}
+}
+
+// SeverityLabel is the word shown for a severity. Critical means a HIGH or
+// CRITICAL advisory applies, so the label is the advisory's own rating.
+func SeverityLabel(severity UpdateSeverity, advisoryRating string) string {
+	if severity == Critical && advisoryRating != "" {
+		return strings.ToLower(advisoryRating)
+	}
+	return severity.String()
 }
 
 // Check records coverage separately from version drift and vulnerability severity.
@@ -253,16 +265,14 @@ type catalogData struct {
 }
 
 // parseCatalogRef reports whether a manifest range uses the pnpm catalog
-// protocol and, if so, which catalog: "catalog:" -> ("", true) for the default
-// catalog, "catalog:react18" -> ("react18", true) for a named one.
+// protocol and, if so, which catalog. The default one is "", which can be
+// written "catalog:" or "catalog:default".
 func parseCatalogRef(manifestRange string) (string, bool) {
-	if manifestRange == "catalog:" {
-		return "", true
+	name, ok := strings.CutPrefix(manifestRange, "catalog:")
+	if name == "default" {
+		name = ""
 	}
-	if name, ok := strings.CutPrefix(manifestRange, "catalog:"); ok {
-		return name, true
-	}
-	return "", false
+	return name, ok
 }
 
 // catalogDeclaredRange looks up the range a catalog declares for a package.
@@ -284,14 +294,38 @@ type lernaConfig struct {
 	Packages []string `json:"packages"`
 }
 
+// pnpmLockfile is the part of pnpm-lock.yaml that says what each project
+// installed. Before version 9, a project outside a workspace has no importers
+// and lists its dependencies at the top level instead.
 type pnpmLockfile struct {
-	Importers map[string]pnpmImporter `yaml:"importers"`
+	Importers    map[string]pnpmImporter `yaml:"importers"`
+	pnpmImporter `yaml:",inline"`
 }
+
+// importers returns none when a version 9 lockfile doesn't have any, because it
+// is incomplete.
+func (l pnpmLockfile) importers(version any) map[string]pnpmImporter {
+	if l.Importers == nil && !pnpm9(version) {
+		return map[string]pnpmImporter{".": l.pnpmImporter}
+	}
+	return l.Importers
+}
+
+func pnpm9(version any) bool { return strings.HasPrefix(fmt.Sprint(version), "9") }
 
 type pnpmImporter struct {
 	Dependencies         map[string]pnpmLockDependency `yaml:"dependencies"`
 	DevDependencies      map[string]pnpmLockDependency `yaml:"devDependencies"`
 	OptionalDependencies map[string]pnpmLockDependency `yaml:"optionalDependencies"`
+}
+
+func (i pnpmImporter) has(name string) bool {
+	for _, deps := range []map[string]pnpmLockDependency{i.Dependencies, i.DevDependencies, i.OptionalDependencies} {
+		if _, ok := deps[name]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 type pnpmLockDependency struct {
@@ -497,6 +531,19 @@ type ScanResult struct {
 	ScannedAt  time.Time
 	RootDir    string
 	ScanTimeMs int64 // How long the scan took in milliseconds
+	Skipped    []SkippedManifest
+
+	// Inputs maps each file that decides what the projects install to the SHA-256
+	// of what it contained, or to AbsentInput, so an update can tell that the
+	// project has changed since.
+	Inputs map[string]string
+}
+
+// SkippedManifest is a package.json that could not be read, so its project is
+// missing from the scan.
+type SkippedManifest struct {
+	Path   string `json:"path"` // relative to the scan root
+	Reason string `json:"reason"`
 }
 
 // Scanner holds configuration for the scanning process.
@@ -574,7 +621,6 @@ func (s *Scanner) Scan() (*ScanResult, error) {
 // Monorepos declared by npm or Yarn workspaces, pnpm-workspace.yaml or
 // lerna.json are expanded so that each workspace package becomes its own
 // Project, because each has its own dependencies to update.
-// independent dependency sets and need independent updates.
 func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	start := time.Now()
 	if ctx == nil {
@@ -588,9 +634,10 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	inputs := &inputHashes{read: s.fileReader(), sums: map[string]string{}}
 	state := &scanState{
 		root:     root,
-		readFile: s.fileReader(),
+		readFile: inputs.readFile,
 		locks:    make(map[lockfileKey]*lockfileIndex),
 		catalogs: make(map[string]*catalogData),
 	}
@@ -653,6 +700,8 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		wg      sync.WaitGroup
 		jobs    = make(chan manifestEntry)
 		results = make(chan Project, len(manifests))
+		mu      sync.Mutex
+		skipped []SkippedManifest
 	)
 	for range workerCount() {
 		wg.Add(1)
@@ -662,10 +711,13 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 				if ctx.Err() != nil {
 					return
 				}
+				inputs.addProject(root, filepath.Dir(entry.path))
 				project, err := state.parseProject(ctx, entry)
 				if err != nil {
 					if ctx.Err() == nil {
-						fmt.Fprintf(os.Stderr, "warning: skipping %s: %v\n", entry.path, err)
+						mu.Lock()
+						skipped = append(skipped, newSkippedManifest(root, entry.path, err))
+						mu.Unlock()
 					}
 					continue
 				}
@@ -697,31 +749,48 @@ sendLoop:
 	for project := range results {
 		projects = append(projects, project)
 	}
+	// The workers finish in any order. Sorting makes every scan report the same.
+	slices.SortFunc(projects, func(a, b Project) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(skipped, func(a, b SkippedManifest) int { return strings.Compare(a.Path, b.Path) })
 
 	makeNamesUnique(root, projects)
 	markWorkspaceDependencies(projects)
 	markInternalDependencies(projects)
 
-	// Count unique dependencies across all projects
-	uniqueDeps := make(map[string]bool)
-	totalDeps := 0
-	for _, p := range projects {
-		for _, d := range p.Dependencies {
-			uniqueDeps[d.Name] = true
-			totalDeps++
-		}
-	}
-
+	totalDeps, uniqueDeps := CountDependencies(projects)
 	elapsed := time.Since(start)
 
 	return &ScanResult{
 		Projects:   projects,
 		TotalDeps:  totalDeps,
-		UniqueDeps: len(uniqueDeps),
+		UniqueDeps: uniqueDeps,
 		ScannedAt:  time.Now(),
 		RootDir:    root,
 		ScanTimeMs: elapsed.Milliseconds(),
+		Skipped:    skipped,
+		Inputs:     inputs.sums,
 	}, nil
+}
+
+// CountDependencies returns how many dependencies the projects list, and how many
+// different packages those are.
+func CountDependencies(projects []Project) (total, unique int) {
+	names := map[string]bool{}
+	for _, project := range projects {
+		for _, dep := range project.Dependencies {
+			names[dep.Name] = true
+			total++
+		}
+	}
+	return total, len(names)
+}
+
+func newSkippedManifest(root, path string, err error) SkippedManifest {
+	relative, relErr := filepath.Rel(root, path)
+	if relErr != nil {
+		relative = path
+	}
+	return SkippedManifest{Path: relative, Reason: err.Error()}
 }
 
 func canonicalRoot(root string) (string, error) {
@@ -776,6 +845,9 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 			return err
 		}
 		if walkErr != nil {
+			if path == root {
+				return walkErr
+			}
 			return nil // Skip directories we can't read
 		}
 
@@ -954,7 +1026,7 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 	}
 	data, err := s.readFile(manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", manifestPath, err)
+		return nil, fmt.Errorf("package.json could not be read: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -962,7 +1034,7 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 
 	var pkg packageJSON
 	if err := json.Unmarshal(data, &pkg); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", manifestPath, err)
+		return nil, fmt.Errorf("package.json is not valid: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -972,34 +1044,26 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 	projectName := buildProjectName(projectDir, monorepoRoot)
 	isMonorepoRoot := monorepoRoot != "" && projectDir == monorepoRoot
 
-	// Build the dependency list from both dependencies and devDependencies
-	var deps []Dependency
-
-	for name, version := range pkg.Dependencies {
-		if _, optional := pkg.OptionalDependencies[name]; optional {
-			continue
+	// A package can be listed in several sections. npm goes by the first of these.
+	deps := []Dependency{}
+	listed := map[string]bool{}
+	for _, section := range []struct {
+		kind     DependencyKind
+		packages map[string]string
+	}{
+		{Optional, pkg.OptionalDependencies},
+		{Production, pkg.Dependencies},
+		{Dev, pkg.DevDependencies},
+		{Peer, pkg.PeerDependencies},
+	} {
+		for name, wanted := range section.packages {
+			if !listed[name] {
+				listed[name] = true
+				deps = append(deps, newDependency(name, wanted, section.kind, entry.locked, entry.catalogs))
+			}
 		}
-		deps = append(deps, newDependency(name, version, Production, entry.locked, entry.catalogs))
 	}
-
-	for name, version := range pkg.DevDependencies {
-		deps = append(deps, newDependency(name, version, Dev, entry.locked, entry.catalogs))
-	}
-	for name, version := range pkg.OptionalDependencies {
-		deps = append(deps, newDependency(name, version, Optional, entry.locked, entry.catalogs))
-	}
-	for name, version := range pkg.PeerDependencies {
-		if _, ok := pkg.Dependencies[name]; ok {
-			continue
-		}
-		if _, ok := pkg.DevDependencies[name]; ok {
-			continue
-		}
-		if _, ok := pkg.OptionalDependencies[name]; ok {
-			continue
-		}
-		deps = append(deps, newDependency(name, version, Peer, entry.locked, entry.catalogs))
-	}
+	slices.SortFunc(deps, func(a, b Dependency) int { return strings.Compare(a.Name, b.Name) })
 
 	return &Project{
 		Name:           projectName,
@@ -1023,10 +1087,10 @@ func (s *scanState) prepareEntries(ctx context.Context, entries []manifestEntry)
 		projectDir := filepath.Dir(entry.path)
 		isMonorepoRoot := entry.monorepoRoot != "" && projectDir == entry.monorepoRoot
 
-		entry.pm = detectPackageManagerWithReader(projectDir, s.readFile)
+		entry.pm = detectPackageManager(s.root, projectDir, s.readFile)
 		lockRoot := projectDir
 		if !isMonorepoRoot && entry.monorepoRoot != "" {
-			entry.pm = detectPackageManagerWithReader(entry.monorepoRoot, s.readFile)
+			entry.pm = detectPackageManager(s.root, entry.monorepoRoot, s.readFile)
 			lockRoot = entry.monorepoRoot
 		}
 		key := lockfileKey{root: lockRoot, pm: entry.pm}
@@ -1055,6 +1119,9 @@ func (s *scanState) catalogData(root string) *catalogData {
 		var workspace pnpmWorkspaceFile
 		if yaml.Unmarshal(data, &workspace) == nil {
 			catalogs.def = workspace.Catalog
+			if catalogs.def == nil {
+				catalogs.def = workspace.Catalogs["default"]
+			}
 			catalogs.named = workspace.Catalogs
 		}
 	}
@@ -1063,48 +1130,27 @@ func (s *scanState) catalogData(root string) *catalogData {
 }
 
 func newDependency(name, manifestRange string, kind DependencyKind, locked lockedVersionIndex, catalogs *catalogData) Dependency {
-	registryName := name
-	if aliasName, _, ok := parseNpmAlias(manifestRange); ok && aliasName != "" {
-		registryName = aliasName
-	}
-	current, source := currentVersion(name, registryName, manifestRange, locked)
-
-	dep := Dependency{
-		Name:         name,
-		RegistryName: registryName,
-		Range:        manifestRange,
-		Current:      current,
-		Source:       source,
-		Kind:         kind,
-	}
-
+	dep := Dependency{Name: name, RegistryName: name, Range: manifestRange, Kind: kind}
 	declared := manifestRange
 	if catalogName, ok := parseCatalogRef(manifestRange); ok {
 		dep.IsCatalog = true
 		dep.CatalogName = catalogName
 		dep.CatalogRange = catalogDeclaredRange(catalogs, catalogName, name)
-		// Without a lockfile hit, "catalog:" is not a usable current version;
-		// fall back to the version the catalog itself declares.
-		if source == VersionSourceManifest && dep.CatalogRange != "" {
-			dep.Current = cleanVersion(dep.CatalogRange)
-		}
-		declared = dep.CatalogRange
+		declared = cmp.Or(dep.CatalogRange, manifestRange)
 	}
+	if aliasName, _, ok := parseNpmAlias(declared); ok && aliasName != "" {
+		dep.RegistryName = aliasName
+	}
+	dep.Current, dep.Source = currentVersion(name, declared, locked)
 	dep.Unpublished = !publishedSpec(declared)
-
 	return dep
 }
 
-func currentVersion(name, registryName, manifestRange string, locked lockedVersionIndex) (string, VersionSource) {
+func currentVersion(name, declared string, locked lockedVersionIndex) (string, VersionSource) {
 	if version := locked.get(name); version != "" {
 		return version, VersionSourceLockfile
 	}
-	if registryName != name {
-		if version := locked.get(registryName); version != "" {
-			return version, VersionSourceLockfile
-		}
-	}
-	return cleanVersion(manifestRange), VersionSourceManifest
+	return cleanVersion(declared), VersionSourceManifest
 }
 
 func loadLockfileIndex(readFile func(string) ([]byte, error), lockRoot string, pm PackageManager) *lockfileIndex {
@@ -1142,11 +1188,14 @@ func loadPnpmLockfileIndex(readFile func(string) ([]byte, error), lockRoot strin
 	if err != nil {
 		return &lockfileIndex{}
 	}
-	var lock pnpmLockfile
+	var lock struct {
+		LockfileVersion any `yaml:"lockfileVersion"`
+		pnpmLockfile    `yaml:",inline"`
+	}
 	if err := yaml.Unmarshal(pnpmMainDocument(data), &lock); err != nil {
 		return &lockfileIndex{}
 	}
-	return pnpmLockfileIndex(lock.Importers)
+	return pnpmLockfileIndex(lock.importers(lock.LockfileVersion))
 }
 
 func pnpmLockfileIndex(importers map[string]pnpmImporter) *lockfileIndex {
@@ -1264,46 +1313,56 @@ func buildProjectName(projectDir, monorepoRoot string) string {
 //     It works without a lockfile and after a lockfile is renamed.
 //  2. The lockfile. Bun has two: `bun.lock` (text, 1.2 and later) and
 //     `bun.lockb` (binary, before 1.2).
+//  3. Settings only one of them reads, for a project not installed yet. They can
+//     be in any folder from the project up to the scanned one.
 //
 // Falls back to npm when nothing matches.
-func detectPackageManager(projectDir string) PackageManager {
-	return detectPackageManagerWithReader(projectDir, os.ReadFile)
-}
-
-func detectPackageManagerWithReader(projectDir string, readFile func(string) ([]byte, error)) PackageManager {
-	if pm, ok := packageManagerFromManifestWithReader(projectDir, readFile); ok {
+func detectPackageManager(scanRoot, projectDir string, readFile func(string) ([]byte, error)) PackageManager {
+	if pm, ok := packageManagerFromManifest(projectDir, readFile); ok {
 		return pm
 	}
-	// bun and pnpm first, since they're more specific
-	lockFiles := []struct {
+	type sign struct {
 		file string
 		pm   PackageManager
-	}{
+	}
+	lockfiles := []sign{ // bun and pnpm first, since they're more specific
 		{"bun.lock", Bun},  // Bun 1.2+ default (text JSONC)
 		{"bun.lockb", Bun}, // Bun pre-1.2 (binary)
 		{"pnpm-lock.yaml", PNPM},
 		{"yarn.lock", Yarn},
 		{"package-lock.json", NPM},
 	}
-
-	for _, lf := range lockFiles {
-		if _, err := os.Stat(filepath.Join(projectDir, lf.file)); err == nil {
-			return lf.pm
-		}
+	settings := []sign{
+		{"pnpm-workspace.yaml", PNPM},
+		{".yarnrc.yml", Yarn},
+		{".yarnrc", Yarn},
+		{"bunfig.toml", Bun},
 	}
 
-	return NPM // Default fallback
+	found := func(dir string, signs []sign) (PackageManager, bool) {
+		for _, sign := range signs {
+			if _, err := os.Stat(filepath.Join(dir, sign.file)); err == nil {
+				return sign.pm, true
+			}
+		}
+		return NPM, false
+	}
+	if pm, ok := found(projectDir, lockfiles); ok {
+		return pm
+	}
+	for _, dir := range slices.Backward(FoldersDownTo(scanRoot, projectDir)) {
+		if pm, ok := found(dir, settings); ok {
+			return pm
+		}
+	}
+	return NPM
 }
 
 // packageManagerFromManifest reads package.json's Corepack "packageManager"
 // field. The spec format is "name@version[+sha]"; we only care about the name.
 // Returns (_, false) when the manifest is missing or unreadable, or the field is
 // empty or unrecognized. Callers then fall back to the lockfile.
-func packageManagerFromManifest(projectDir string) (PackageManager, bool) {
-	return packageManagerFromManifestWithReader(projectDir, os.ReadFile)
-}
-
-func packageManagerFromManifestWithReader(projectDir string, readFile func(string) ([]byte, error)) (PackageManager, bool) {
+func packageManagerFromManifest(projectDir string, readFile func(string) ([]byte, error)) (PackageManager, bool) {
 	data, err := readFile(filepath.Join(projectDir, "package.json"))
 	if err != nil {
 		return 0, false
@@ -1334,33 +1393,35 @@ func packageManagerFromManifestWithReader(projectDir string, readFile func(strin
 }
 
 // cleanVersion strips range prefixes (^, ~, >=, etc.), so "^15.2.0" becomes
-// "15.2.0". Workspace references and URLs are returned as they are.
+// "15.2.0". Workspace references and URLs are returned as they are. So is
+// ">15.2.0", which allows every version but the one it names.
 func cleanVersion(version string) string {
 	if _, aliasRange, ok := parseNpmAlias(version); ok {
 		version = aliasRange
 	}
-	// Trim common range prefixes
-	version = strings.TrimLeft(version, "^~>=<")
 	version = strings.TrimSpace(version)
-	return version
+	if strings.HasPrefix(version, ">") && !strings.HasPrefix(version, ">=") {
+		return version
+	}
+	return strings.TrimSpace(strings.TrimLeft(version, "^~>="))
 }
 
-func cleanLockedVersion(version string) string {
-	version = strings.TrimSpace(version)
-	if version == "" || strings.HasPrefix(version, "link:") || strings.HasPrefix(version, "workspace:") {
+// cleanLockedVersion returns the version a pnpm importer installed. It is written
+// as a version, with any peers after it, or as the key of another package. A
+// package from anywhere but a registry has an address instead.
+func cleanLockedVersion(ref string) string {
+	if strings.HasPrefix(ref, "link:") || strings.HasPrefix(ref, "workspace:") {
 		return ""
 	}
-	if idx := strings.Index(version, "("); idx >= 0 {
-		version = version[:idx]
+	version, _, _ := strings.Cut(ref, "(")
+	version, _, _ = strings.Cut(version, "_")
+	if semver.IsValid("v" + version) {
+		return version
 	}
-	if _, aliasRange, ok := parseNpmAlias(version); ok {
-		return cleanVersion(aliasRange)
+	if _, version = pnpmIdentity(ref); semver.IsValid("v" + version) {
+		return version
 	}
-	version = strings.TrimPrefix(version, "npm:")
-	if packageVersion, ok := packageSpecVersion(version); ok {
-		return cleanVersion(packageVersion)
-	}
-	return cleanVersion(version)
+	return ref // an address
 }
 
 func parseNpmAlias(version string) (packageName string, aliasRange string, ok bool) {
@@ -1377,16 +1438,4 @@ func parseNpmAlias(version string) (packageName string, aliasRange string, ok bo
 		return target[:separator], target[separator+1:], true
 	}
 	return target, "", true
-}
-
-func packageSpecVersion(spec string) (string, bool) {
-	separator := strings.LastIndex(spec, "@")
-	if separator <= 0 {
-		return "", false
-	}
-	version := spec[separator+1:]
-	if version == "" {
-		return "", false
-	}
-	return version, true
 }

@@ -1,17 +1,14 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 
-	"github.com/charmbracelet/bubbletea"
-	"github.com/howells/monogrove/internal/analyzer"
+	tea "github.com/charmbracelet/bubbletea"
+	groveapp "github.com/howells/monogrove/internal/app"
 	"github.com/howells/monogrove/internal/scanner"
-	"github.com/howells/monogrove/internal/updater"
 )
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -20,6 +17,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.ensureVisible()
 		return m, nil
 
 	// Pulse the status dot while a non-Ready phase is active. The next tick is
@@ -31,156 +29,133 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, pulseTick()
 
-	// Scan completed: fetch registry data
-	case scanDoneMsg:
-		if msg.err != nil {
-			m.statusMsg = fmt.Sprintf("Scan error: %v", msg.err)
-			return m, nil
-		}
-		m.scanResult = msg.result
-		m.phase = Fetching
-		return m, m.startFetch()
+	case startLoadMsg:
+		return m, m.startLoad("Scanning projects...")
 
-	// Registry fetch completed: analyze and switch to ready
-	case fetchDoneMsg:
+	case loadProgressMsg:
+		m.phase = Fetching
+		m.progressDone = msg.Done
+		m.progressTotal = msg.Total
+		m.statusMsg = fmt.Sprintf("Fetching latest versions: %d/%d packages", msg.Done, msg.Total)
+		return m, receive(m.loadProgress)
+
+	case loadDoneMsg:
+		m.phase = Ready
 		if msg.err != nil {
-			m.statusMsg = fmt.Sprintf("Fetch error: %v", msg.err)
+			m.showError(fmt.Sprintf("couldn't load your projects: %v", msg.err))
 			return m, nil
 		}
-		m.registryData = msg.data
-		analyzer.Analyze(m.scanResult, m.registryData, msg.advisoryData)
-		m.stats = analyzer.ComputeStats(m.scanResult)
-		m.spreads = analyzer.BuildPackageSpreads(m.scanResult)
-		m.gaps = msg.gaps
-		m.phase = Ready
-		var diagnostics []string
-		if len(msg.errors) > 0 {
-			diagnostics = append(diagnostics, countLabel(len(msg.errors), "registry lookup", "registry lookups")+" failed")
-		}
-		if len(msg.advisoryErrors) > 0 {
-			diagnostics = append(diagnostics, countLabel(len(msg.advisoryErrors), "security lookup", "security lookups")+" failed")
-		}
-		if len(msg.advisorySkips) > 0 {
-			diagnostics = append(diagnostics, countLabel(len(msg.advisorySkips), "security check", "security checks")+" skipped for privacy")
-		}
-		if len(diagnostics) > 0 {
-			m.statusMsg = strings.Join(diagnostics, " · ")
-		}
+		m.scanResult = msg.result.Scan
+		m.stats = msg.result.Stats
+		m.spreads = msg.result.Spreads
+		m.gaps = scanner.Gaps(msg.result.Coverage)
+		m.lookups = lookupSummary(msg.result)
 		m.buildFilteredItems()
+		m.ensureVisible()
 		return m, nil
 
-	case fetchProgressMsg:
-		m.progressDone = msg.done
-		m.progressTotal = msg.total
-		m.statusMsg = fmt.Sprintf("Fetching latest versions: %d/%d packages", msg.done, msg.total)
-		return m, waitForFetchProgress(m.fetchProgress)
+	case planDoneMsg:
+		return m.showPlan(msg)
 
 	case updateProgressMsg:
-		m.statusMsg = renderUpdateProgressStatus(msg)
-		return m, waitForUpdateProgress(m.updateProgress)
+		if !m.stopping {
+			m.statusMsg = renderUpdateProgress(msg)
+		}
+		return m, receive(m.updateProgress)
 
-	// Update command completed
 	case updateDoneMsg:
-		m.updateResult = msg.result
-		m.updateResults = nil
-		m.phase = Ready
-		m.showUpdateDialog = false
-		m.pendingUpdates = nil
-		// Re-scan to reflect changes
-		return m, m.doScan()
-
-	case updateBatchDoneMsg:
-		m.updateResult = nil
-		m.updateResults = msg.results
-		m.phase = Ready
-		m.showUpdateDialog = false
-		m.pendingUpdates = nil
-		// Re-scan to reflect changes
-		return m, m.doScan()
+		return m.finishUpdate(msg)
 
 	case editorClosedMsg:
 		if msg.err != nil {
-			m.editorError = fmt.Sprintf("couldn't open %s: %v. Set $VISUAL or $EDITOR to your editor.", msg.editor, msg.err)
+			m.showError(fmt.Sprintf("couldn't open %s: %v. Set $VISUAL or $EDITOR to your editor.", msg.editor, msg.err))
 		}
 		return m, nil
 
 	// Keyboard events
 	case tea.KeyMsg:
-		m.editorError = ""
+		m.notice = ""
 		return m.handleKey(msg)
 	}
 
 	return m, nil
 }
 
-func countLabel(count int, singular, plural string) string {
-	if count == 1 {
-		return fmt.Sprintf("1 %s", singular)
+// showError reports a failure until the next key press.
+func (m *Model) showError(text string) {
+	m.notice, m.noticeIsOK = text, false
+}
+
+// lookupSummary counts what could not be looked up, so that an empty list is not
+// read as a clean one.
+func lookupSummary(result *groveapp.LoadResult) string {
+	var parts []string
+	if n := len(result.RegistryErrors); n > 0 {
+		parts = append(parts, countLabel(n, "registry lookup", "registry lookups")+" failed")
 	}
-	return fmt.Sprintf("%d %s", count, plural)
+	if n := len(result.AdvisoryErrors); n > 0 {
+		parts = append(parts, countLabel(n, "security lookup", "security lookups")+" failed")
+	}
+	if n := len(result.AdvisorySkips); n > 0 {
+		parts = append(parts, countLabel(n, "security check", "security checks")+" skipped for privacy")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func countLabel(count int, one, many string) string {
+	return fmt.Sprintf("%d %s", count, plural(count, one, many))
+}
+
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
 }
 
 // handleKey processes keyboard input based on the current phase and view.
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 
-	// Global keys that work in any phase
-	switch key {
-	case "ctrl+c", "q":
-		if m.filtering {
-			m.filtering = false
-			m.filterText = ""
-			m.buildFilteredItems()
-			return m, nil
-		}
-		if m.showUpdateDialog {
-			m.showUpdateDialog = false
-			m.pendingUpdates = nil
-			return m, nil
-		}
-		if m.showUpdatePicker {
-			m.closeUpdatePicker()
-			return m, nil
-		}
-		return m, tea.Quit
-
-	case "?":
-		if !m.filtering {
-			if m.phase == ShowingHelp {
-				m.phase = Ready
-			} else if m.phase == Ready {
-				m.phase = ShowingHelp
-			}
-			return m, nil
-		}
+	if key == "ctrl+c" {
+		return m.quit()
 	}
-
-	// During scanning/fetching, only allow quit
-	if m.phase != Ready && m.phase != ShowingHelp {
-		return m, nil
-	}
-
-	// Any key dismisses the help overlay
 	if m.phase == ShowingHelp {
 		m.phase = Ready
 		return m, nil
 	}
+	if m.phase != Ready {
+		if key == "q" {
+			return m.quit()
+		}
+		return m, nil
+	}
 
-	// Update dialog keys
-	if m.showUpdateDialog {
-		return m.handleUpdateDialogKey(key)
+	// The filter takes every other key, or names containing q or ? could never
+	// be typed.
+	if m.filtering {
+		return m.handleFilterKey(msg)
+	}
+	if m.plan != nil {
+		return m.handlePlanKey(key)
 	}
 	if m.showUpdatePicker {
 		return m.handleUpdatePickerKey(key)
 	}
 
-	// Filter input mode
-	if m.filtering {
-		return m.handleFilterKey(msg)
-	}
-
 	// Normal navigation
 	switch key {
+	case "q":
+		return m.quit()
+
+	case "?":
+		m.phase = ShowingHelp
+		return m, nil
+
+	case "esc":
+		m.setFilter("")
+		return m, nil
+
 	// Tab and shift+tab step through the scope chips. 1, 2 and 3 jump to one.
 	case "tab":
 		return m.cycleScope(1)
@@ -230,7 +205,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Filter
 	case "/":
 		m.filtering = true
-		m.filterText = ""
+		m.setFilter("")
 		return m, nil
 
 	// `enter` and `u` both open the project picker for the focused package.
@@ -245,9 +220,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openInEditor()
 
 	case "s":
-		m.phase = Scanning
-		m.statusMsg = "Rescanning projects..."
-		return m, tea.Batch(m.doScan(), pulseTick())
+		return m, tea.Batch(m.startLoad("Rescanning projects..."), pulseTick())
 
 	// `r` chooses another projects folder. The terminal app quits, and the caller
 	// shows the picker and starts a new one. Restarting keeps filters, cursors
@@ -281,388 +254,44 @@ func (m Model) cycleScope(delta int) (Model, tea.Cmd) {
 	return m.setScope(next)
 }
 
-// handleFilterKey processes keyboard input while the filter is active.
+// quit leaves the terminal app. During an update it stops the package manager
+// first, and finishUpdate quits once that is done.
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	if m.phase != Updating {
+		return m, tea.Quit
+	}
+	m.stopping = true
+	m.statusMsg = "Stopping the package manager..."
+	m.cancelUpdate()
+	return m, nil
+}
+
+// setFilter replaces the filter text and starts the list from the top.
+func (m *Model) setFilter(text string) {
+	m.filterText = text
+	m.cursor = 0
+	m.scrollY = 0
+	m.buildFilteredItems()
+}
+
+// handleFilterKey processes keyboard input while the filter is active. Enter
+// keeps the filter and esc clears it.
 func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "enter", "esc":
+	switch msg.Type {
+	case tea.KeyEnter:
 		m.filtering = false
-		return m, nil
-	case "backspace":
-		if len(m.filterText) > 0 {
-			m.filterText = m.filterText[:len(m.filterText)-1]
-			m.cursor = 0
-			m.buildFilteredItems()
+	case tea.KeyEsc:
+		m.filtering = false
+		m.setFilter("")
+	case tea.KeyBackspace:
+		if text := []rune(m.filterText); len(text) > 0 {
+			m.setFilter(string(text[:len(text)-1]))
 		}
-		return m, nil
-	default:
-		// Only add printable characters
-		if len(msg.String()) == 1 {
-			m.filterText += msg.String()
-			m.cursor = 0
-			m.buildFilteredItems()
-		}
-		return m, nil
-	}
-}
-
-// handleUpdateDialogKey processes keyboard input in the update confirmation dialog.
-func (m Model) handleUpdateDialogKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "y":
-		if len(m.pendingUpdates) > 0 {
-			m.phase = Updating
-			m.showUpdateDialog = false
-			targets := append([]updateTarget(nil), m.pendingUpdates...)
-			progress := make(chan updateProgressMsg)
-			m.updateProgress = progress
-			m.statusMsg = fmt.Sprintf("Preparing to update %s in %d projects...", targets[0].packageName, len(targets))
-			batchCmd := func() tea.Msg {
-				return updateBatchDoneMsg{results: runPackageUpdateBatch(targets, progress)}
-			}
-			return m, tea.Batch(batchCmd, waitForUpdateProgress(progress))
-		}
-
-		// Run the update
-		m.phase = Updating
-		m.showUpdateDialog = false
-		target := m.updateTarget
-		var (
-			command updater.Command
-			err     error
-		)
-		if target.updateAll {
-			command = updater.BuildUpdateAllCommand(target.pm)
-		} else {
-			command, err = updater.BuildUpdateCommandForDependencySpec(target.pm, target.kind, target.packageName, target.registryName, "latest")
-			if err != nil {
-				m.phase = Ready
-				m.statusMsg = err.Error()
-				return m, nil
-			}
-		}
-		m.statusMsg = fmt.Sprintf("Running: %s", command)
-
-		path := target.projectPath
-		return m, func() tea.Msg {
-			ctx := context.Background()
-			result := updater.RunUpdate(ctx, path, command)
-			result.Project = target.projectName
-			result.Package = target.packageName
-			result.OldVersion = target.oldVersion
-			result.NewVersion = target.newVersion
-			return updateDoneMsg{result: result}
-		}
-
-	case "n", "esc":
-		m.showUpdateDialog = false
-		m.pendingUpdates = nil
-		return m, nil
+	case tea.KeyRunes:
+		// A paste arrives as one message with many characters.
+		m.setFilter(m.filterText + strings.TrimSpace(string(msg.Runes)))
 	}
 	return m, nil
-}
-
-func (m Model) handleUpdatePickerKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "up", "k":
-		if m.updateCursor > 0 {
-			m.updateCursor--
-		}
-		m.ensureUpdatePickerVisible()
-		return m, nil
-	case "down", "j":
-		if m.updateCursor < len(m.updateChoices)-1 {
-			m.updateCursor++
-		}
-		m.ensureUpdatePickerVisible()
-		return m, nil
-	case " ":
-		m.selectedUpdates[m.updateCursor] = !m.selectedUpdates[m.updateCursor]
-		m.updatePickerMsg = ""
-		return m, nil
-	case "a":
-		m.updatePickerMsg = ""
-		if m.allUpdateChoicesSelected() {
-			for i := range m.updateChoices {
-				m.selectedUpdates[i] = false
-			}
-		} else {
-			for i := range m.updateChoices {
-				m.selectedUpdates[i] = true
-			}
-		}
-		return m, nil
-	case "enter":
-		m.pendingUpdates = m.checkedUpdateTargets()
-		if len(m.pendingUpdates) == 0 {
-			m.updatePickerMsg = "Select at least one project to update."
-			return m, nil
-		}
-		m.showUpdatePicker = false
-		m.showUpdateDialog = true
-		return m, nil
-	case "esc", "n":
-		m.closeUpdatePicker()
-		return m, nil
-	}
-	return m, nil
-}
-
-// initiateUpdate starts the update flow for the focused package. With updateAll
-// (the `U` key) it asks to update every dependency in the package's most
-// outdated project. Otherwise it opens the project picker.
-func (m Model) initiateUpdate(updateAll bool) (Model, tea.Cmd) {
-	if m.cursor >= len(m.filteredItems) {
-		return m, nil
-	}
-
-	item := m.filteredItems[m.cursor]
-
-	if updateAll {
-		target := m.firstOutdatedPackageTarget(item.key)
-		if target == nil {
-			m.statusMsg = fmt.Sprintf("%s is already up to date everywhere.", item.key)
-			return m, nil
-		}
-		m.updateTarget = &updateTarget{
-			projectName: target.projectName,
-			projectPath: target.projectPath,
-			pm:          target.pm,
-			updateAll:   true,
-		}
-		m.showUpdateDialog = true
-		return m, nil
-	}
-
-	targets := m.outdatedPackageTargets(item.key)
-	if len(targets) == 0 {
-		m.statusMsg = fmt.Sprintf("%s is already up to date everywhere.", item.key)
-		return m, nil
-	}
-	m.openUpdatePicker(targets)
-	return m, nil
-}
-
-func (m Model) firstOutdatedPackageTarget(packageName string) *updateTarget {
-	targets := m.outdatedPackageTargets(packageName)
-	if len(targets) == 0 {
-		return nil
-	}
-	return &targets[0]
-}
-
-func (m Model) outdatedPackageTargets(packageName string) []updateTarget {
-	if m.scanResult == nil {
-		return nil
-	}
-
-	var targets []updateTarget
-	for _, p := range m.scanResult.Projects {
-		for _, dep := range p.Dependencies {
-			if dep.Name != packageName || dep.Severity == scanner.Current {
-				continue
-			}
-			target := &updateTarget{
-				projectName:  p.Name,
-				projectPath:  p.Path,
-				packageName:  dep.Name,
-				registryName: dep.RegistryName,
-				oldVersion:   dep.Current,
-				newVersion:   dep.Latest,
-				severity:     dep.Severity,
-				kind:         dep.Kind,
-				pm:           p.PackageManager,
-			}
-			targets = append(targets, *target)
-		}
-	}
-
-	sort.SliceStable(targets, func(i, j int) bool {
-		if targets[i].severity != targets[j].severity {
-			return targets[i].severity > targets[j].severity
-		}
-		return targets[i].projectName < targets[j].projectName
-	})
-
-	return targets
-}
-
-func (m *Model) openUpdatePicker(targets []updateTarget) {
-	m.updateChoices = targets
-	m.selectedUpdates = make(map[int]bool, len(targets))
-	for i := range targets {
-		m.selectedUpdates[i] = true
-	}
-	m.updateCursor = 0
-	m.updateScroll = 0
-	m.pendingUpdates = nil
-	m.updateTarget = nil
-	m.updatePickerMsg = ""
-	m.showUpdatePicker = true
-	m.showUpdateDialog = false
-}
-
-func (m *Model) closeUpdatePicker() {
-	m.showUpdatePicker = false
-	m.updateChoices = nil
-	m.selectedUpdates = make(map[int]bool)
-	m.updateCursor = 0
-	m.updateScroll = 0
-	m.updatePickerMsg = ""
-	m.pendingUpdates = nil
-}
-
-func (m *Model) ensureUpdatePickerVisible() {
-	viewportHeight := m.updatePickerViewportHeight()
-	if m.updateCursor < m.updateScroll {
-		m.updateScroll = m.updateCursor
-	}
-	if m.updateCursor >= m.updateScroll+viewportHeight {
-		m.updateScroll = m.updateCursor - viewportHeight + 1
-	}
-	if m.updateScroll < 0 {
-		m.updateScroll = 0
-	}
-}
-
-func (m Model) updatePickerViewportHeight() int {
-	height := m.height - 12
-	if height < 6 {
-		height = 6
-	}
-	if height > 12 {
-		height = 12
-	}
-	return height
-}
-
-func (m Model) checkedUpdateTargets() []updateTarget {
-	targets := make([]updateTarget, 0, len(m.updateChoices))
-	for i, target := range m.updateChoices {
-		if m.selectedUpdates[i] {
-			targets = append(targets, target)
-		}
-	}
-	return targets
-}
-
-func (m Model) allUpdateChoicesSelected() bool {
-	if len(m.updateChoices) == 0 {
-		return false
-	}
-	for i := range m.updateChoices {
-		if !m.selectedUpdates[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func runPackageUpdateBatch(targets []updateTarget, progress chan<- updateProgressMsg) []*updater.UpdateResult {
-	if progress != nil {
-		defer close(progress)
-	}
-	ctx := context.Background()
-	results := make([]*updater.UpdateResult, 0, len(targets))
-	for i, target := range targets {
-		command, err := updater.BuildUpdateCommandForDependencySpec(target.pm, target.kind, target.packageName, target.registryName, "latest")
-		if err != nil {
-			result := &updater.UpdateResult{
-				Project:    target.projectName,
-				Package:    target.packageName,
-				OldVersion: target.oldVersion,
-				NewVersion: target.newVersion,
-				Success:    false,
-				Error:      err.Error(),
-			}
-			results = append(results, result)
-			sendUpdateProgress(progress, updateProgressMsg{
-				Package:        target.packageName,
-				Project:        target.projectName,
-				Done:           i + 1,
-				Total:          len(targets),
-				Completed:      true,
-				CompletedOK:    false,
-				CompletedError: err.Error(),
-			})
-			continue
-		}
-		sendUpdateProgress(progress, updateProgressMsg{
-			Package: target.packageName,
-			Project: target.projectName,
-			Command: command.String(),
-			Done:    i,
-			Total:   len(targets),
-			Running: true,
-		})
-		result := updater.RunUpdate(ctx, target.projectPath, command)
-		result.Project = target.projectName
-		result.Package = target.packageName
-		result.OldVersion = target.oldVersion
-		result.NewVersion = target.newVersion
-		results = append(results, result)
-		sendUpdateProgress(progress, updateProgressMsg{
-			Package:        target.packageName,
-			Project:        target.projectName,
-			Command:        command.String(),
-			Done:           i + 1,
-			Total:          len(targets),
-			Completed:      true,
-			CompletedOK:    result.Success,
-			CompletedError: result.Error,
-		})
-	}
-	return results
-}
-
-func sendUpdateProgress(progress chan<- updateProgressMsg, msg updateProgressMsg) {
-	if progress != nil {
-		progress <- msg
-	}
-}
-
-func waitForUpdateProgress(progress <-chan updateProgressMsg) tea.Cmd {
-	return func() tea.Msg {
-		msg, ok := <-progress
-		if !ok {
-			return nil
-		}
-		return msg
-	}
-}
-
-func renderUpdateProgressStatus(msg updateProgressMsg) string {
-	if msg.Running {
-		return fmt.Sprintf(
-			"Updating %s in %d projects...\n[%d/%d complete] Running %s\nCommand: %s",
-			msg.Package,
-			msg.Total,
-			msg.Done,
-			msg.Total,
-			msg.Project,
-			msg.Command,
-		)
-	}
-
-	status := "✓"
-	detail := "done"
-	if !msg.CompletedOK {
-		status = "✗"
-		detail = msg.CompletedError
-		if detail == "" {
-			detail = "failed"
-		}
-	}
-
-	return fmt.Sprintf(
-		"Updating %s in %d projects...\n[%d/%d complete] Last: %s %s (%s)",
-		msg.Package,
-		msg.Total,
-		msg.Done,
-		msg.Total,
-		msg.Project,
-		status,
-		detail,
-	)
 }
 
 // openInEditor opens the focused package's most outdated project in the user's
@@ -685,8 +314,8 @@ func (m Model) openInEditor() (Model, tea.Cmd) {
 // is outdated it returns the first project that uses the package, so the key
 // still works in the `all` scope.
 func (m Model) editorProjectPath(packageName string) string {
-	if target := m.firstOutdatedPackageTarget(packageName); target != nil {
-		return target.projectPath
+	if targets := m.outdatedPackageTargets(packageName); len(targets) > 0 {
+		return targets[0].projectPath
 	}
 	for _, p := range m.scanResult.Projects {
 		for _, dep := range p.Dependencies {

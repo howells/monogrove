@@ -2,10 +2,11 @@ package desktop
 
 import (
 	"context"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/scanner"
 	"strings"
 	"testing"
+
+	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/scanner"
 )
 
 func TestInvestigationContainsOnlySelectedProjectEvidence(t *testing.T) {

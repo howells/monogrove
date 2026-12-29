@@ -71,6 +71,33 @@ final class StateTests: XCTestCase {
         )
     }
 
+    /// The footer counts packages, so it can't say more are outdated than exist.
+    func testOutdatedCountMatchesTheOutdatedList() {
+        let coordinator = AppCoordinator()
+        coordinator.workspace.snapshot = PreviewFixtures.workspace
+        coordinator.selection.showOnlyOutdated = true
+
+        let snapshot = PreviewFixtures.workspace
+        XCTAssertEqual(snapshot.outdatedPackageCount, coordinator.filteredPackages.count)
+        XCTAssertLessThanOrEqual(snapshot.outdatedPackageCount, snapshot.packages.count)
+        XCTAssertFalse(Severity.unknown.isOutdated)
+        XCTAssertFalse(Severity.current.isOutdated)
+        XCTAssertTrue(Severity.patch.isOutdated)
+    }
+
+    func testPlanNamesOnlyTheOtherProjectsAndWritesEachGitStatusOnce() {
+        var plan = PreviewFixtures.updatePlan(for: PreviewFixtures.interactionWorkspace)
+        let targets = plan.projects.map(\.project)
+        plan.impactedProjects = targets
+        XCTAssertEqual(plan.otherAffectedProjects, [])
+        plan.impactedProjects = targets + ["neighbour"]
+        XCTAssertEqual(plan.otherAffectedProjects, ["neighbour"])
+
+        plan.gitStatus = ["/b": "Clean", "/a": "Clean", "/c": "Not a Git project"]
+        XCTAssertEqual(plan.foldersByGitStatus.map(\.status), ["Clean", "Not a Git project"])
+        XCTAssertEqual(plan.foldersByGitStatus.map(\.folders), [["/a", "/b"], ["/c"]])
+    }
+
     func testConfirmationRequiresAcknowledgementAndElapsedTime() async {
         var announcements: [String] = []
         let state = UpdateConfirmationState(

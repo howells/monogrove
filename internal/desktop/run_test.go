@@ -1,0 +1,310 @@
+package desktop
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/howells/monogrove/internal/advisory"
+	"github.com/howells/monogrove/internal/registry"
+)
+
+// The tests here run whole updates against a pretend package manager: a shell
+// script that notes each call and then does what the test needs.
+
+type fakeUpdate struct {
+	*testing.T
+	service *Service
+	root    string
+	calls   string // the file each call is noted in
+}
+
+// newFakeUpdate makes a project for each name that depends on lib ^1.0.0. npm
+// says the latest lib is 2.0.0.
+func newFakeUpdate(t *testing.T, manager, script string, projects ...string) *fakeUpdate {
+	t.Helper()
+	npm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{}}}`)
+	}))
+	t.Cleanup(npm.Close)
+	bin := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	f := &fakeUpdate{T: t, root: t.TempDir(), calls: filepath.Join(bin, "calls")}
+	f.write(filepath.Join(bin, manager), "#!/bin/sh\necho \"$PWD $*\" >> '"+f.calls+"'\n"+script+"\n")
+	for _, project := range projects {
+		f.write(f.path(project, "package.json"), `{"dependencies":{"lib":"^1.0.0"},"packageManager":"`+manager+`@9.0.0"}`)
+	}
+	f.service = NewService(f.root)
+	f.service.reg = registry.New(registry.WithBaseURL(npm.URL), registry.WithoutCache())
+	f.service.adv = advisory.New(advisory.WithBaseURL(npm.URL), advisory.WithoutCache())
+	return f
+}
+
+func (f *fakeUpdate) path(parts ...string) string {
+	return filepath.Join(append([]string{f.root}, parts...)...)
+}
+
+func (f *fakeUpdate) write(path, contents string) {
+	f.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		f.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+		f.Fatal(err)
+	}
+}
+
+func (f *fakeUpdate) read(path string) string {
+	contents, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		f.Fatal(err)
+	}
+	return string(contents)
+}
+
+func (f *fakeUpdate) scan() {
+	f.Helper()
+	if _, err := f.service.Load(f.Context(), nil, nil); err != nil {
+		f.Fatal(err)
+	}
+}
+
+func (f *fakeUpdate) plan(req UpdateRequest) UpdateRequest {
+	f.Helper()
+	plan, err := f.service.DryRunUpdate(f.Context(), req)
+	if err != nil {
+		f.Fatal(err)
+	}
+	if plan.Count == 0 {
+		f.Fatal("the plan is empty")
+	}
+	req.PlanID = plan.PlanID
+	return req
+}
+
+func (f *fakeUpdate) run(req UpdateRequest) *UpdateRun {
+	f.Helper()
+	run, err := f.service.RunUpdate(f.Context(), req, nil)
+	if err != nil {
+		f.Fatal(err)
+	}
+	return run
+}
+
+func TestACatalogUpdateChangesTheCatalogThenInstalls(t *testing.T) {
+	f := newFakeUpdate(t, "pnpm", "")
+	catalog := f.path("app", "pnpm-workspace.yaml")
+	f.write(f.path("app", "package.json"), `{"packageManager":"pnpm@9.0.0","dependencies":{"lib":"catalog:"}}`)
+	f.write(catalog, "catalog:\n  lib: ^1.0.0 # note\n")
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if got := f.read(catalog); got != "catalog:\n  lib: ^2.0.0 # note\n" {
+		t.Errorf("catalog = %q", got)
+	}
+	if !strings.Contains(f.read(f.calls), "install") {
+		t.Errorf("calls = %q, want an install", f.read(f.calls))
+	}
+}
+
+func TestAProjectChangedByAnEarlierUpdateIsLeftAlone(t *testing.T) {
+	f := newFakeUpdate(t, "npm", `[ "${PWD##*/}" = a ] && echo '{}' > ../b/package.json`, "a", "b")
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if calls := f.read(f.calls); strings.Contains(calls, "/b ") {
+		t.Errorf("updated b after a had changed it: %s", calls)
+	}
+}
+
+func TestAProjectInsideAnotherIsLeftAloneWhenChanged(t *testing.T) {
+	f := newFakeUpdate(t, "npm", `[ -d site ] && echo '{}' > site/package.json`, ".", "site")
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if calls := f.read(f.calls); strings.Contains(calls, "/site ") || calls == "" {
+		t.Errorf("calls = %q, want one, for the outer project", calls)
+	}
+}
+
+func TestSettingsChangedByAnUpdateStopTheNext(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "echo registry=https://elsewhere.invalid/ > .npmrc")
+	f.write(f.path("a", "package.json"), `{"dependencies":{"lib":"^1.0.0","other":"^1.0.0"}}`)
+	f.scan()
+	plan, err := f.service.DryRunProjectUpdateAll(t.Context(), ProjectUpdateRequest{Projects: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.RunProjectUpdateAll(t.Context(), ProjectUpdateRequest{PlanID: plan.PlanID, Projects: []string{"a"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.read(f.calls); strings.Count(calls, "\n") != 1 {
+		t.Errorf("calls = %q, want only the first update", calls)
+	}
+}
+
+func TestAPlanNeedsAFreshScan(t *testing.T) {
+	for file, contents := range map[string]string{
+		"a/package.json":      `{"packageManager":"yarn@4.0.0"}`,
+		"a/package-lock.json": `{"lockfileVersion":3,"packages":{}}`,
+		"a/pnpm-lock.yaml":    "lockfileVersion: '9.0'\n",
+		"a/.yarnrc.yml":       "npmRegistryServer: https://elsewhere.invalid/\n",
+		".yarnrc.yml":         "npmRegistryServer: https://elsewhere.invalid/\n",
+	} {
+		f := newFakeUpdate(t, "npm", "", "a")
+		f.scan()
+		f.write(f.path(file), contents)
+		if _, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"}); err == nil {
+			t.Errorf("planned although %s changed after the scan", file)
+		}
+	}
+}
+
+func TestAPlanStopsWhenTheRegistrySettingsChange(t *testing.T) {
+	for _, file := range []string{"a/.yarnrc.yml", ".yarnrc.yml"} { // Yarn reads both
+		f := newFakeUpdate(t, "yarn", "", "a")
+		f.write(f.path(file), "enableTelemetry: false\n")
+		f.scan()
+		req := f.plan(UpdateRequest{Package: "lib"})
+		f.write(f.path(file), "npmRegistryServer: https://elsewhere.invalid/\n")
+		if _, err := f.service.RunUpdate(t.Context(), req, nil); err == nil || f.read(f.calls) != "" {
+			t.Errorf("%s: error = %v, calls = %q, want it refused", file, err, f.read(f.calls))
+		}
+	}
+}
+
+func TestTwoUpdatesNeverRunInOneProject(t *testing.T) {
+	started, finish := make(chan struct{}, 1), make(chan struct{})
+	manager := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		started <- struct{}{}
+		<-finish
+	}))
+	defer manager.Close()
+	f := newFakeUpdate(t, "npm", "curl -s --max-time 10 "+manager.URL, "a")
+	f.scan()
+	savedPlan := func() UpdateRequest {
+		req := f.plan(UpdateRequest{Package: "lib"})
+		if err := f.service.SaveReviewedPlan(req.PlanID); err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	first, second := savedPlan(), savedPlan()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.service.RunSavedPlan(t.Context(), first, nil)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first update never started")
+	}
+	// Another copy of Monogrove, as when the app and the command line are both used.
+	_, err := NewService(f.root).RunSavedPlan(t.Context(), second, nil)
+	close(finish)
+	if err == nil || strings.Count(f.read(f.calls), "\n") != 1 {
+		t.Errorf("second update: error = %v, calls = %q", err, f.read(f.calls))
+	}
+	if err := <-done; err != nil {
+		t.Errorf("first update: %v", err)
+	}
+}
+
+func TestAnUpdateThatChangesNothingIsNotCounted(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "echo >> package.json", "a") // reformatting is not updating
+	f.write(f.path("a", "package-lock.json"), `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.0"}}}`)
+	f.scan()
+	run := f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if run.Updated != 0 || run.Projects[0].Success {
+		t.Errorf("updated = %d, success = %v, although lib is still 1.0.0", run.Updated, run.Projects[0].Success)
+	}
+}
+
+func TestUpdatingAWholeProjectHasNoSecurityStrategy(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "", "a")
+	f.scan()
+	_, err := f.service.DryRunProjectUpdateAll(t.Context(), ProjectUpdateRequest{Strategy: StrategySecurity, Projects: []string{"a"}})
+	if err == nil {
+		t.Fatal("planned a security update without choosing a finding")
+	}
+}
+
+func TestSecurityIsNotConfirmedWhileAnAffectedVersionIsLeft(t *testing.T) {
+	// The update moves lib to 1.0.1. The fix is 1.0.2.
+	lockfile := func(version string) string {
+		return fmt.Sprintf(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"parent":"^1.0.0"}},"node_modules/parent":{"version":"1.1.0","dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":%q}}}`, version)
+	}
+	testSecurityNotConfirmed(t, lockfile("1.0.0"), lockfile("1.0.1"))
+}
+
+func TestSecurityIsNotConfirmedWhenACopyIsReplacedByAnotherAffectedOne(t *testing.T) {
+	// parent loses its own lib 1.0.0 and shares the project's 1.0.1.
+	lockfile := func(own string) string {
+		return `{"lockfileVersion":3,"packages":{"":{"dependencies":{"parent":"^1.0.0","lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.1"},` + own + `"node_modules/parent":{"version":"1.1.0","dependencies":{"lib":"^1.0.0"}}}}`
+	}
+	testSecurityNotConfirmed(t, lockfile(`"node_modules/parent/node_modules/lib":{"version":"1.0.0"},`), lockfile(""))
+}
+
+func testSecurityNotConfirmed(t *testing.T, before, after string) {
+	t.Helper()
+	f := newFakeUpdate(t, "npm", "cp after.json package-lock.json")
+	for name, lockfile := range map[string]string{"a": before, "b": after} {
+		f.write(f.path(name, "package.json"), `{"dependencies":{"parent":"^1.0.0"}}`)
+		f.write(f.path(name, "package-lock.json"), lockfile)
+		f.write(f.path(name, "after.json"), after)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.Contains(string(body), `"lib"`):
+			io.WriteString(w, `{"vulns":[{"id":"GHSA-1","database_specific":{"severity":"HIGH"},"affected":[{"package":{"ecosystem":"npm","name":"lib"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.2"}]}]}]}]}`)
+		case r.URL.Path == "/parent/1.1.0":
+			io.WriteString(w, `{"dependencies":{"lib":"^1.0.0"}}`)
+		default:
+			io.WriteString(w, `{"dist-tags":{"latest":"1.1.0"},"versions":{"1.1.0":{}}}`)
+		}
+	}))
+	defer server.Close()
+	f.service.reg = registry.New(registry.WithBaseURL(server.URL), registry.WithoutCache())
+	f.service.adv = advisory.New(advisory.WithBaseURL(server.URL), advisory.WithoutCache())
+	for _, name := range []string{"parent", "lib"} {
+		if err := f.service.reg.SetAdvisoryPermission(name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.scan()
+	run := f.run(f.plan(UpdateRequest{Package: "lib", Version: "1.0.0", Projects: []string{"a"}, Strategy: StrategySecurity}))
+	if result := run.Projects[0]; result.SecurityVerified {
+		t.Errorf("confirmed as fixed with %+v installed", result.Observed)
+	}
+}
+
+func TestAPrivateNameStaysPrivateAfterAFailedUpdate(t *testing.T) {
+	// The failed update also removes the lines that said lib is private.
+	f := newFakeUpdate(t, "npm", "echo '{}' > package.json; rm .npmrc; exit 1", "a")
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"dist-tags":{"latest":"2.0.0"},"versions":{"2.0.0":{}}}`)
+	}))
+	defer private.Close()
+	f.write(f.path("a", ".npmrc"), "registry="+private.URL+"\n")
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		t.Errorf("sent to the advisory service: %s", body)
+		io.WriteString(w, `{}`)
+	}))
+	defer osv.Close()
+	f.service.reg = registry.New(registry.WithoutCache())
+	f.service.adv = advisory.New(advisory.WithBaseURL(osv.URL), advisory.WithoutCache())
+	f.scan()
+	if reason := f.service.reg.AdvisoryLookupSkipReason("lib"); !errors.Is(reason, registry.ErrAdvisoryCustomRegistry) {
+		t.Fatalf("skip reason = %v", reason)
+	}
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+}

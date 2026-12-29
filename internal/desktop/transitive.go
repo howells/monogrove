@@ -2,15 +2,17 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/scanner"
-	"github.com/howells/monogrove/internal/updater"
-	"golang.org/x/mod/semver"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/scanner"
+	"github.com/howells/monogrove/internal/updater"
+	"golang.org/x/mod/semver"
 )
 
 func refreshCommand(pm, name string) (updater.Command, error) {
@@ -23,7 +25,7 @@ func refreshCommand(pm, name string) (updater.Command, error) {
 	case "pnpm":
 		return updater.Command{Name: "pnpm", Args: []string{"--recursive", "update", name, "--depth", "100"}}, nil
 	}
-	return updater.Command{}, fmt.Errorf("Monogrove can only update transitive packages with npm and pnpm")
+	return updater.Command{}, errors.New("transitive packages can only be updated with npm or pnpm")
 }
 func (s *Service) transitiveSecurityTargets(ctx context.Context, result *groveapp.LoadResult, name, version string, projects []string) ([]UpdateTarget, error) {
 	_, reg, _, _ := s.loadState()
@@ -187,7 +189,7 @@ func (s *Service) compatibleParentTarget(ctx context.Context, result *groveapp.L
 				if !fixed {
 					continue
 				}
-				cmd, err := updater.BuildUpdateCommandForDependencySpec(project.PackageManager, dep.Kind, dep.Name, dep.RegistryName, candidate)
+				cmd, err := updater.BuildUpdateCommand(project.PackageManager, dep.Kind, dep.Name, dep.RegistryName, candidate)
 				if err != nil {
 					return UpdateTarget{}, err
 				}

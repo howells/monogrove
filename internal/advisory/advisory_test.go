@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -122,7 +123,7 @@ func TestExtractAffectedHandlesLastAffected(t *testing.T) {
 		}},
 	}}
 
-	ranges, _, fixed := extractAffected(affected, "next")
+	ranges, _, fixed := extractAffected(affected)
 	if len(fixed) != 0 {
 		t.Fatalf("fixed = %v, want none", fixed)
 	}
@@ -136,7 +137,7 @@ func TestExtractAffectedHandlesLastAffected(t *testing.T) {
 
 // TestExtractSeverity confirms we can read severity from the various places
 // OSV.dev puts it in real responses.
-func TestExtractSeverity(t *testing.T) {
+func TestSeverityOf(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -182,18 +183,28 @@ func TestExtractSeverity(t *testing.T) {
 			want: SeverityHigh,
 		},
 		{
-			name: "CVSS numeric score 9.8 → CRITICAL",
+			name: "CVSS 3.1 vector",
 			v: osvVulnerability{
-				Severity: []osvSeverityScore{{Type: "CVSS_V3", Score: "9.8"}},
+				Severity: []osvSeverityScore{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
 			},
 			want: SeverityCritical,
 		},
 		{
-			name: "CVSS numeric score 7.5 → HIGH",
+			name: "CVSS 3.0 vector",
 			v: osvVulnerability{
-				Severity: []osvSeverityScore{{Type: "CVSS_V3", Score: "7.5"}},
+				Severity: []osvSeverityScore{{Type: "CVSS_V3", Score: "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"}},
 			},
 			want: SeverityHigh,
+		},
+		{
+			name: "the worst of several CVSS vectors",
+			v: osvVulnerability{
+				Severity: []osvSeverityScore{
+					{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"},
+					{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"},
+				},
+			},
+			want: SeverityCritical,
 		},
 		{
 			name: "no severity info → Unknown",
@@ -205,8 +216,12 @@ func TestExtractSeverity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := extractSeverity(tt.v); got != tt.want {
-				t.Fatalf("extractSeverity = %v, want %v", got, tt.want)
+			affected := osvAffected{}
+			if len(tt.v.Affected) > 0 {
+				affected = tt.v.Affected[0]
+			}
+			if got := tt.v.severityOf(affected); got != tt.want {
+				t.Fatalf("severityOf = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -343,5 +358,128 @@ func TestMalwareReportsNameExactVersions(t *testing.T) {
 	}
 	if !advisories[0].Affects("5.6.1") || advisories[0].Affects("5.6.2") || advisories[0].Affects("5.6.0") {
 		t.Fatalf("wrong versions affected by %+v", advisories[0])
+	}
+}
+
+func TestFetchOneReadsEveryPage(t *testing.T) {
+	advisory := func(id string) string {
+		return `{"id":"` + id + `","database_specific":{"severity":"HIGH"},"affected":[{"package":{"ecosystem":"npm","name":"next"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query osvQuery
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+			t.Error(err)
+		}
+		if query.PageToken == "" {
+			fmt.Fprint(w, `{"vulns":[`+advisory("GHSA-1")+`],"next_page_token":"second"}`)
+			return
+		}
+		fmt.Fprint(w, `{"vulns":[`+advisory("GHSA-2")+`]}`)
+	}))
+	defer server.Close()
+
+	advisories, err := New(WithBaseURL(server.URL), WithoutCache()).fetchOne(context.Background(), "next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(advisories) != 2 || advisories[1].ID != "GHSA-2" {
+		t.Fatalf("advisories = %+v, want both pages", advisories)
+	}
+}
+
+func TestAffectedRangesDoNotDependOnTheOrderOfEvents(t *testing.T) {
+	ranges, fixed := affectedRanges([]osvEvent{
+		{Introduced: "1.0.0"}, {Introduced: "2.0.0"}, {Fixed: "2.3.0"}, {Fixed: "1.2.0"},
+	})
+	want := []VersionRange{{Introduced: "1.0.0", Fixed: "1.2.0"}, {Introduced: "2.0.0", Fixed: "2.3.0"}}
+	if !slices.Equal(ranges, want) || !slices.Equal(fixed, []string{"1.2.0", "2.3.0"}) {
+		t.Fatalf("ranges = %+v, fixed = %v", ranges, fixed)
+	}
+}
+
+func TestASecondFixDoesNotReopenARange(t *testing.T) {
+	ranges, _ := affectedRanges([]osvEvent{{Introduced: "1.0.0"}, {Fixed: "1.2.0"}, {Fixed: "1.5.0"}})
+	advisory := Advisory{AffectedRanges: ranges}
+	if !advisory.Affects("1.1.0") || advisory.Affects("1.3.0") {
+		t.Fatalf("ranges = %+v, want only 1.0.0 up to 1.2.0", ranges)
+	}
+}
+
+func TestBuildMetadataDoesNotHideAnAffectedVersion(t *testing.T) {
+	advisory := Advisory{AffectedVersions: []string{"5.6.1"}}
+	if !advisory.Affects("5.6.1+build.1") {
+		t.Fatal("5.6.1+build.1 is 5.6.1")
+	}
+}
+
+func TestARatingIsForTheQueriedPackage(t *testing.T) {
+	for name, affected := range map[string]string{
+		"score of its own":    `{"package":{"ecosystem":"npm","name":"widget"},"versions":["1.0.0"],"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}`,
+		"other package first": `{"package":{"ecosystem":"npm","name":"other"},"database_specific":{"severity":"LOW"}},{"package":{"ecosystem":"npm","name":"widget"},"versions":["1.0.0"],"database_specific":{"severity":"CRITICAL"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var response osvQueryResponse
+			if err := json.Unmarshal([]byte(`{"vulns":[{"id":"GHSA-1","database_specific":{"severity":"LOW"},"affected":[`+affected+`]}]}`), &response); err != nil {
+				t.Fatal(err)
+			}
+			if got := response.toAdvisories("widget"); len(got) != 1 || got[0].Severity != SeverityCritical {
+				t.Errorf("got %+v, want one critical advisory", got)
+			}
+		})
+	}
+}
+
+func TestOneAdvisoryCanRateVersionsDifferently(t *testing.T) {
+	var response osvQueryResponse
+	if err := json.Unmarshal([]byte(`{"vulns":[{"id":"GHSA-1","database_specific":{"severity":"CRITICAL"},"affected":[
+		{"package":{"ecosystem":"npm","name":"widget"},"versions":["1.0.0","3.0.0"],"database_specific":{"severity":"LOW"}},
+		{"package":{"ecosystem":"npm","name":"widget"},"versions":["2.0.0"]},
+		{"package":{"ecosystem":"npm","name":"widget"},"versions":["3.0.0"],"database_specific":{"severity":"HIGH"}}]}]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	advisories := response.toAdvisories("widget")
+	for version, want := range map[string]Severity{"1.0.0": SeverityLow, "2.0.0": SeverityCritical, "3.0.0": SeverityHigh} {
+		if got := Affecting(advisories, version); len(got) != 1 || got[0].Severity != want {
+			t.Errorf("%s: got %+v, want one advisory rated %s", version, got, want)
+		}
+	}
+}
+
+func TestAnEmptyAnswerIsNotACheck(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "null") }))
+	defer server.Close()
+	if _, err := New(WithBaseURL(server.URL), WithoutCache()).fetchOne(context.Background(), "widget"); err == nil {
+		t.Error("null was read as no advisories")
+	}
+}
+
+func TestWhereARangeEnds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		events []osvEvent
+		fixed  int
+	}{
+		"fixed in a prerelease of 0.0.0": {[]osvEvent{{Introduced: "0"}, {Fixed: "0.0.0-beta.2"}}, 1},
+		"limit":                          {[]osvEvent{{Introduced: "0.1.0"}, {Limit: "1.0.0"}}, 0},
+	} {
+		ranges, fixed := affectedRanges(tc.events)
+		if advisory := (Advisory{AffectedRanges: ranges}); advisory.Affects("1.0.0") || len(fixed) != tc.fixed {
+			t.Errorf("%s: ranges = %+v, fixed = %v", name, ranges, fixed)
+		}
+	}
+	ranges, _ := affectedRanges([]osvEvent{{Introduced: "0.1.0"}, {Limit: "*"}})
+	if advisory := (Advisory{AffectedRanges: ranges}); !advisory.Affects("1.0.0") {
+		t.Errorf("no limit: ranges = %+v", ranges)
+	}
+}
+
+func TestPagesThatRepeatAreAnError(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		fmt.Fprintf(w, `{"next_page_token":"%d"}`, requests%2)
+	}))
+	defer server.Close()
+	if _, err := New(WithBaseURL(server.URL), WithoutCache()).fetchOne(context.Background(), "widget"); err == nil || requests != 3 {
+		t.Errorf("%d requests, %v", requests, err)
 	}
 }

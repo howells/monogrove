@@ -50,7 +50,10 @@ func registryOf(name, resolved string) (registry string, published bool) {
 	if !ok || strings.HasPrefix(file, "archive/") {
 		return "", false
 	}
-	if strings.HasPrefix(base, "https://registry.yarnpkg.com/") || strings.HasPrefix(base, PublicRegistry+"/") {
+	// Old lockfiles have npm's addresses without encryption.
+	host, _, _ := strings.Cut(strings.TrimPrefix(base, scheme+"://"), "/")
+	switch strings.TrimSuffix(strings.ToLower(host), ":443") {
+	case "registry.npmjs.org", "registry.yarnpkg.com":
 		return PublicRegistry, true
 	}
 	if trimmed, ok := strings.CutSuffix(base, "/"+name); ok {
@@ -60,13 +63,22 @@ func registryOf(name, resolved string) (registry string, published bool) {
 }
 
 // publishedVersion returns the version a lockfile entry installed from a
-// registry, or nothing when it came from somewhere else.
-func publishedVersion(layout PackageManager, key, name string, entry graphPackage) (version, registry string) {
+// registry, or nothing when it came from somewhere else. wanted is what the
+// package that needs it asked for.
+func publishedVersion(layout PackageManager, key, name, wanted string, entry graphPackage) (version, registry string) {
 	version = entry.Version
 	if layout == PNPM {
 		_, version = pnpmIdentity(key)
 	}
 	registry, published := registryOf(name, entry.Resolved)
+	address, err := url.Parse(entry.Resolved)
+	if !published && err == nil && (address.Scheme == "https" || address.Scheme == "http") {
+		// Some registries serve files from addresses unlike npm's. pnpm's key has
+		// a version only for those, and elsewhere a range was asked for.
+		if layout == PNPM || publishedSpec(wanted) {
+			registry, published = address.Scheme+"://"+address.Host, true
+		}
+	}
 	if !published || !semver.IsValid("v"+version) {
 		return "", ""
 	}

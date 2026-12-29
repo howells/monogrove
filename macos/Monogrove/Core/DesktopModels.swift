@@ -13,6 +13,7 @@ struct Snapshot: Codable, Equatable, Sendable {
     var stats: WorkspaceStats
     var packages: [PackageSpread]
     var projects: [Project]
+    var outdatedPackageCount: Int { packages.count { $0.worstSeverity.isOutdated } }
     var availableProjects: [ProjectListing]
     var projectFilter: [String]
     var registryErrors: Int
@@ -71,6 +72,9 @@ enum Severity: String, Codable, CaseIterable, Comparable, Sendable {
         let order: [Severity] = [.unknown, .current, .patch, .minor, .major, .critical]
         return order.firstIndex(of: lhs)! < order.firstIndex(of: rhs)!
     }
+
+    /// Unknown means the check found no answer, which is not the same as outdated.
+    var isOutdated: Bool { self > .current }
 
     var title: String {
         self == .unknown ? "Unknown" : rawValue.capitalized
@@ -151,6 +155,20 @@ struct UpdatePlan: Codable, Equatable, Sendable, Identifiable {
     let count: Int
     let projects: [UpdateTarget]
     var id: String { planId }
+
+    /// Projects this plan touches without updating them, because they share a
+    /// lockfile with one it does.
+    var otherAffectedProjects: [String] {
+        let targets = Set(projects.map(\.project))
+        return (impactedProjects ?? []).filter { !targets.contains($0) }
+    }
+
+    /// Folders grouped by their Git status, so each status is written once.
+    var foldersByGitStatus: [(status: String, folders: [String])] {
+        Dictionary(grouping: (gitStatus ?? [:]).keys) { gitStatus?[$0] ?? "" }
+            .map { (status: $0.key, folders: $0.value.sorted()) }
+            .sorted { $0.status < $1.status }
+    }
 }
 
 struct UpdateTarget: Codable, Equatable, Sendable, Identifiable {

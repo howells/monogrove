@@ -2,15 +2,10 @@ package tui
 
 import (
 	"context"
-	"fmt"
-	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbletea"
-	"github.com/howells/monogrove/internal/advisory"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/registry"
-	"github.com/howells/monogrove/internal/scanner"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/howells/monogrove/internal/desktop"
 )
 
 // pulseTickMsg is sent every 600ms while a non-Ready phase is active. It
@@ -24,91 +19,43 @@ func pulseTick() tea.Cmd {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.doScan(), pulseTick())
+	return tea.Batch(func() tea.Msg { return startLoadMsg{} }, pulseTick())
 }
 
-// doScan returns a command that scans the filesystem in the background.
-func (m Model) doScan() tea.Cmd {
-	s := m.scanner
-	return func() tea.Msg {
-		result, err := s.Scan()
-		return scanDoneMsg{result: result, err: err}
+// startLoadMsg starts the first scan. Init can't, because it can't change the
+// model.
+type startLoadMsg struct{}
+
+// startLoad scans the projects folder and looks up every package.
+func (m *Model) startLoad(status string) tea.Cmd {
+	m.phase = Scanning
+	m.statusMsg = status
+	progress := make(chan loadProgressMsg)
+	m.loadProgress = progress
+	ctx, service := m.ctx, m.service
+	load := func() tea.Msg {
+		defer close(progress)
+		result, err := service.LoadPackages(ctx, nil, func(p desktop.LoadProgress) {
+			send(ctx, progress, loadProgressMsg(p))
+		})
+		return loadDoneMsg{result: result, err: err}
+	}
+	return tea.Batch(load, receive(progress))
+}
+
+// send delivers a progress message, unless ctx ends first. Nothing receives
+// after the program has quit.
+func send[T any](ctx context.Context, ch chan<- T, msg T) {
+	select {
+	case ch <- msg:
+	case <-ctx.Done():
 	}
 }
 
-func (m *Model) startFetch() tea.Cmd {
-	names := m.packageNames()
-	progress := make(chan fetchProgressMsg, 100)
-	m.fetchProgress = progress
-	m.progressDone = 0
-	m.progressTotal = len(names)
-	m.statusMsg = fmt.Sprintf("Fetching latest versions: 0/%d packages", len(names))
-
-	reg := m.registry
-	adv := m.advisory
-	scan := m.scanResult
-	fetchCmd := func() tea.Msg {
-		ctx := context.Background()
-		graph := scanner.ResolvedGraph(scan.Projects)
-		reg.UseRegistries(registry.PackageRegistries(scan.Projects, graph.Nodes))
-		advisoryNames := names
-		var advisorySkips map[string]error
-		if adv != nil {
-			// Like the Mac app and command line, never send names from an authenticated
-			// or custom registry to OSV. They may be private.
-			advisoryNames, advisorySkips = groveapp.AdvisoryPackageNames(scan, reg.AdvisoryLookupSkipReason)
-		}
-		var (
-			result    *registry.FetchManyResult
-			advResult *advisory.FetchManyResult
-			err       error
-			advErr    error
-			wg        sync.WaitGroup
-		)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			result, err = reg.FetchMany(ctx, names, func(done, total int) {
-				progress <- fetchProgressMsg{done: done, total: total}
-			})
-		}()
-		if adv != nil {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				advResult, advErr = adv.FetchMany(ctx, advisoryNames, nil)
-			}()
-		}
-		wg.Wait()
-		close(progress)
-		if result == nil {
-			return fetchDoneMsg{err: err}
-		}
-		msg := fetchDoneMsg{
-			data:          result.Packages,
-			errors:        result.Errors,
-			advisorySkips: advisorySkips,
-			gaps:          scanner.Gaps(graph.Coverage),
-			err:           err,
-		}
-		if advResult != nil {
-			msg.advisoryData = advResult.Advisories
-			msg.advisoryErrors = advResult.Errors
-		}
-		_ = advErr
-		return msg
-	}
-
-	return tea.Batch(fetchCmd, waitForFetchProgress(progress))
-}
-
-func (m Model) packageNames() []string {
-	return groveapp.PackageNames(m.scanResult)
-}
-
-func waitForFetchProgress(progress <-chan fetchProgressMsg) tea.Cmd {
+// receive waits for the next progress message.
+func receive[T any](ch <-chan T) tea.Cmd {
 	return func() tea.Msg {
-		msg, ok := <-progress
+		msg, ok := <-ch
 		if !ok {
 			return nil
 		}

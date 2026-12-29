@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // ReviewPreferences holds user decisions, never project-provided configuration.
@@ -50,18 +49,11 @@ func UpdateReviewPreferences(change func(*ReviewPreferences) error) error {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "review.lock"), os.O_CREATE|os.O_WRONLY, 0600)
+	release, err := Lock("review")
 	if err != nil {
-		return fmt.Errorf("review preferences are busy: %w", err)
+		return fmt.Errorf("saving review preferences: %w", err)
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("review preferences are busy: %w", err)
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer release()
 	prefs, err := LoadReviewPreferences()
 	if err != nil {
 		return err

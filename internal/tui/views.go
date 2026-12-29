@@ -13,6 +13,9 @@ func (m Model) View() string {
 		return "Loading..."
 	}
 
+	// A banner or a warning can take rows from the list between key presses.
+	m.ensureVisible()
+
 	var b strings.Builder
 
 	b.WriteString(m.renderTitleRow())
@@ -21,11 +24,11 @@ func (m Model) View() string {
 	b.WriteString("\n")
 
 	if m.phase == ShowingHelp {
-		b.WriteString(m.renderHelp())
+		b.WriteString(clipLines(m.renderHelp(), m.height-2))
 		return b.String()
 	}
 
-	if m.phase == Scanning || m.phase == Fetching || m.phase == Updating {
+	if m.phase != Ready {
 		b.WriteString("\n")
 		b.WriteString("  ")
 		b.WriteString(m.statusMsg)
@@ -38,8 +41,8 @@ func (m Model) View() string {
 		return b.String()
 	}
 
-	if m.showUpdateDialog && (m.updateTarget != nil || len(m.pendingUpdates) > 0) {
-		b.WriteString(m.renderUpdateDialog())
+	if m.plan != nil {
+		b.WriteString(m.renderPlan())
 		return b.String()
 	}
 
@@ -48,12 +51,23 @@ func (m Model) View() string {
 		b.WriteString("\n\n")
 	}
 
-	b.WriteString(m.renderWorkspace())
+	b.WriteString(clipLines(m.renderWorkspace(), m.workspaceHeight()))
 
 	b.WriteString("\n")
 	b.WriteString(helpStyle.Render(m.renderHelpBar()))
 
 	return b.String()
+}
+
+// clipLines keeps the first n lines of s. Bubble Tea drops lines from the top of
+// a view that is too tall, which would hide the title.
+func clipLines(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	n = max(n, 1)
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) widthOrDefault() int {
@@ -63,11 +77,14 @@ func (m Model) widthOrDefault() int {
 	return m.width
 }
 
-// renderTitleRow paints the top line, with the app name on the left and the
-// status at the right edge whatever the terminal width.
+// renderTitleRow paints the top line, with the app name and projects folder on
+// the left and the status at the right edge whatever the terminal width.
 func (m Model) renderTitleRow() string {
 	left := titleStyle.Render("Monogrove")
 	right := m.renderStatusPill()
+	if room := m.widthOrDefault() - lipgloss.Width(left) - lipgloss.Width(right) - 2; room > 0 {
+		left += " " + dimStyle.Render(truncate(compactHomePath(m.rootDir), room))
+	}
 	gap := m.widthOrDefault() - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		gap = 1
@@ -90,6 +107,8 @@ func (m Model) renderStatusPill() string {
 		if m.progressTotal > 0 {
 			suffix = fmt.Sprintf(" %d/%d", m.progressDone, m.progressTotal)
 		}
+	case Planning:
+		state = "planning"
 	case Updating:
 		state = "updating"
 	}
@@ -115,29 +134,19 @@ func (m Model) renderHelpBar() string {
 	return "  " + strings.Join(parts, dimStyle.Render("  "))
 }
 
-// renderBanner shows update results, or why the editor didn't open, at the top
-// of the workspace.
+// renderBanner shows the current notice at the top of the workspace, in at most
+// three lines.
 func (m Model) renderBanner() string {
-	if m.editorError != "" {
-		return errorStyle.Render(" ● " + m.editorError)
+	if m.notice == "" {
+		return ""
 	}
-	if len(m.updateResults) > 0 {
-		successes := 0
-		for _, r := range m.updateResults {
-			if r.Success {
-				successes++
-			}
-		}
-		if successes == len(m.updateResults) {
-			return successStyle.Render(" ● updated " + countLabel(successes, "project", "projects"))
-		}
-		return errorStyle.Render(fmt.Sprintf(" ● updated %d/%d projects", successes, len(m.updateResults)))
+	style := errorStyle
+	if m.noticeIsOK {
+		style = successStyle
 	}
-	if m.updateResult != nil {
-		if m.updateResult.Success {
-			return successStyle.Render(fmt.Sprintf(" ● updated %s", m.updateResult.Project))
-		}
-		return errorStyle.Render(fmt.Sprintf(" ● update failed: %s", m.updateResult.Error))
+	lines := limitRows(m.wrap(" ● "+strings.Join(strings.Fields(m.notice), " ")), 3)
+	for i := range lines {
+		lines[i] = style.Render(lines[i])
 	}
-	return ""
+	return strings.Join(lines, "\n")
 }

@@ -10,9 +10,14 @@ Monogrove finds outdated and vulnerable npm packages across all the JavaScript p
 - `monogrove outdated --ndjson --fields name,latestVersion,worstSeverity`
 - `monogrove check <project> --json`
 - `monogrove internal --json`
+- `monogrove review --projects <project-a> --json --fields findings,releases --limit 20`: security findings and upgrades. `--refresh` ignores cached results.
+- `monogrove investigate <package> --projects <project-a> --json`: writes a prompt for looking into an upgrade. It runs nothing.
+- `monogrove defer <package> <version> --projects <project-a> --yes --json`: stops suggesting a release. `--restore` undoes it.
+- `monogrove advisory-permission <package> allow|revoke --yes --json`: whether a package that may be private can be named to OSV.dev for a security check. Ask the user before allowing one.
 - `monogrove update <package> --all --dry-run --json`
 - `monogrove update <package> --projects <project-a>,<project-b> --dry-run --json`
 - `monogrove update <package> --projects <project-a>,<project-b> --yes --plan <plan-id> --json`
+- `--strategy security|currentRange|nextMajor|latest` on an update chooses the version. The default is `latest`.
 - `printf '%s' '{"package":"typescript","projects":["web"],"dryRun":true}' | monogrove update --payload-stdin --json`
 
 ## Invariants
@@ -20,9 +25,10 @@ Monogrove finds outdated and vulnerable npm packages across all the JavaScript p
 - Always do a dry run first. Updating needs `--yes` and the dry run's `planId`, with the same projects and strategy.
 - Prefer `--projects` over `--all` unless the user explicitly wants every outdated project.
 - Use `--fields` and `--limit` to protect the context window.
-- Parse stdout as JSON/NDJSON. Progress and warnings may appear on stderr for human commands.
-- When stdout is piped, read commands default to JSON.
-- Treat JSON error objects as hard failures.
+- Parse stdout as JSON/NDJSON. Warnings and errors go to stderr.
+- When stdout is piped, output and errors are JSON without `--json`. `help`, `version` and `config` always write text.
+- A failed command exits 1 and writes `{"error":{"code","message"}}` to stderr. The code is `invalid_request` when the command was called wrongly and `failed` otherwise.
+- `monogrove update … --yes` also exits 1 when any project wasn't updated. Its JSON is still on stdout.
 
 ## Update safety
 

@@ -3,6 +3,7 @@ package desktopprotocol
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,8 +45,10 @@ type Server struct {
 	output  io.Writer
 	stderr  io.Writer
 
-	writeMu sync.Mutex
-	active  struct {
+	writeMu  sync.Mutex
+	writeErr error              // the first failed write; nothing can be answered after it
+	stop     context.CancelFunc // ends Serve
+	active   struct {
 		sync.Mutex
 		items        map[string]activeRequest
 		updateChecks int
@@ -67,33 +70,46 @@ func NewServer(handler Handler, input io.Reader, output, stderr io.Writer) *Serv
 // Serve reads newline-delimited requests until EOF. Every accepted request is
 // resolved exactly once. EOF cancels in-flight work and waits for handlers to
 // return so package-manager process groups can be reaped before helper exit.
+// Cancelling ctx, or losing the output, does the same.
 func (s *Server) Serve(ctx context.Context) error {
 	if s.handler == nil {
 		return errors.New("desktop protocol: nil handler")
 	}
-	reader := bufio.NewReaderSize(s.input, 64*1024)
+	ctx, s.stop = context.WithCancel(ctx)
+	defer s.stop()
+	frames := make(chan inputFrame)
+	go readFrames(ctx, s.input, frames)
+
+	err := s.serveFrames(ctx, frames)
+	s.cancelAll()
+	s.wg.Wait()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return cmp.Or(s.writeErr, err)
+}
+
+func (s *Server) serveFrames(ctx context.Context, frames <-chan inputFrame) error {
 	for {
-		frame, state, err := readFrame(reader, MaxRequestFrameBytes)
-		if err != nil {
-			s.cancelAll()
-			s.wg.Wait()
-			return err
+		var frame inputFrame
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case frame = <-frames:
 		}
-		switch state {
+		if frame.err != nil {
+			return frame.err
+		}
+		switch frame.state {
 		case frameEOF:
-			s.cancelAll()
-			s.wg.Wait()
 			return nil
 		case frameTooLarge:
 			_ = s.writeError("", CodeFrameTooLarge, "request frame exceeds 1 MiB")
-			continue
 		case frameTruncated:
 			_ = s.writeError("", CodeInvalidRequest, "truncated request frame")
-			s.cancelAll()
-			s.wg.Wait()
 			return nil
+		default:
+			s.accept(ctx, frame.data)
 		}
-		s.accept(ctx, frame)
 	}
 }
 
@@ -277,11 +293,15 @@ func decodeMethodParams(method string, raw []byte) (any, error) {
 		}
 		return params, nil
 	case MethodAdvisoryPermission:
-		var params AdvisoryPermissionParams
-		if err := decodeStrict(raw, &params); err != nil || strings.TrimSpace(params.Package) == "" {
+		// A missing answer must not be read as "no".
+		var params struct {
+			Package string `json:"package"`
+			Allowed *bool  `json:"allowed"`
+		}
+		if err := decodeStrict(raw, &params); err != nil || strings.TrimSpace(params.Package) == "" || params.Allowed == nil {
 			return nil, fmt.Errorf("invalid advisory permission parameters")
 		}
-		return params, nil
+		return AdvisoryPermissionParams{Package: params.Package, Allowed: *params.Allowed}, nil
 	case MethodLoad:
 		var params LoadParams
 		if err := decodeStrict(raw, &params); err != nil || len(params.ProjectFilter) > MaxCollectionItems {
@@ -399,11 +419,13 @@ func (s *Server) writeEnvelope(envelope Envelope) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.output.Write(data); err != nil {
-		return err
+	if s.writeErr != nil {
+		return s.writeErr
 	}
-	_, err = s.output.Write([]byte{'\n'})
-	return err
+	if _, s.writeErr = s.output.Write(append(data, '\n')); s.writeErr != nil {
+		s.stop()
+	}
+	return s.writeErr
 }
 
 type frameState int
@@ -414,6 +436,28 @@ const (
 	frameTooLarge
 	frameTruncated
 )
+
+type inputFrame struct {
+	data  []byte
+	state frameState
+	err   error
+}
+
+// readFrames sends every frame of input until it ends or ctx is cancelled.
+func readFrames(ctx context.Context, input io.Reader, frames chan<- inputFrame) {
+	reader := bufio.NewReaderSize(input, 64*1024)
+	for {
+		data, state, err := readFrame(reader, MaxRequestFrameBytes)
+		select {
+		case frames <- inputFrame{data, state, err}:
+		case <-ctx.Done():
+			return
+		}
+		if err != nil || state == frameEOF || state == frameTruncated {
+			return
+		}
+	}
+}
 
 func readFrame(reader *bufio.Reader, limit int) ([]byte, frameState, error) {
 	var frame []byte

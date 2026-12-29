@@ -2,12 +2,13 @@ package desktop
 
 import (
 	"context"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/scanner"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/scanner"
 )
 
 func TestReviewedPlanBlocksChangedDependencyFile(t *testing.T) {

@@ -135,7 +135,7 @@ func TestSetCatalogVersionErrors(t *testing.T) {
 	}
 }
 
-func TestRunCatalogUpdateValidatedRejectsSymlinkSwapBeforeWrite(t *testing.T) {
+func TestWriteCatalogVersionRejectsSymlinkSwapBeforeWrite(t *testing.T) {
 	dir := t.TempDir()
 	catalogFile := filepath.Join(dir, "pnpm-workspace.yaml")
 	outside := filepath.Join(t.TempDir(), "outside.yaml")
@@ -168,15 +168,8 @@ func TestRunCatalogUpdateValidatedRejectsSymlinkSwapBeforeWrite(t *testing.T) {
 		return nil
 	}
 
-	result := runCatalogUpdateValidated(
-		context.Background(), dir, catalogFile, "", "react", "^19.0.0", validate,
-	)
-
-	if result.Success {
-		t.Fatal("catalog update unexpectedly succeeded after symlink swap")
-	}
-	if !strings.Contains(result.Error, "symlink") {
-		t.Fatalf("Error = %q, want symlink rejection", result.Error)
+	if _, err := WriteCatalogVersion(context.Background(), catalogFile, "", "react", "^19.0.0", validate); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("error = %v, want symlink rejection", err)
 	}
 	got, err := os.ReadFile(outside)
 	if err != nil {
@@ -245,23 +238,34 @@ func TestValidateOpenCatalogFileRejectsHardLinkAlias(t *testing.T) {
 	}
 }
 
-func TestRunCatalogUpdateReportsAppliedEditWhenInstallFails(t *testing.T) {
-	dir := t.TempDir()
-	catalogFile := filepath.Join(dir, "pnpm-workspace.yaml")
-	if err := os.WriteFile(catalogFile, []byte("catalog:\n  react: ^18.0.0\n"), 0o644); err != nil {
-		t.Fatal(err)
+func TestSetCatalogVersionReplacesTheWholeVersion(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"compound range", "catalog:\n  lib: ^1.0.0 <2.0.0 # note\n", "catalog:\n  lib: ^2.0.0 # note\n"},
+		{"Windows line endings", "catalog:\r\n  lib: ^1.0.0\r\n", "catalog:\r\n  lib: ^2.0.0\r\n"},
+		{"one-line catalog", "catalog: {other: 1.0.0, lib: ^1.0.0}\n", "catalog: {other: 1.0.0, lib: ^2.0.0}\n"},
+		{"default under catalogs", "catalogs:\n  default:\n    lib: ^1.0.0\n", "catalogs:\n  default:\n    lib: ^2.0.0\n"},
+		{"npm alias", "catalog:\n  lib: npm:@acme/lib@^1.0.0\n", "catalog:\n  lib: npm:@acme/lib@^2.0.0\n"},
+		{"npm alias without a version", "catalog:\n  lib: npm:@acme/lib\n", "catalog:\n  lib: npm:@acme/lib@^2.0.0\n"},
+		{"empty catalog before the default", "catalog: {}\ncatalogs:\n  default:\n    lib: ^1.0.0\n", "catalog: {}\ncatalogs:\n  default:\n    lib: ^2.0.0\n"},
+		{"accents before the version", "catalog: {café: 1.0.0, lib: ^1.0.0}\n", "catalog: {café: 1.0.0, lib: ^2.0.0}\n"},
+		{"no final newline", "catalog:\n  lib: '1.0.0'", "catalog:\n  lib: '^2.0.0'"},
+	} {
+		got, err := SetCatalogVersion([]byte(tc.in), "", "lib", "^2.0.0")
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: got %q, %v", tc.name, got, err)
+		}
 	}
-	t.Setenv("PATH", t.TempDir())
-
-	result := RunCatalogUpdate(context.Background(), dir, catalogFile, "", "react", "^19.0.0")
-
-	if result.Success {
-		t.Fatal("catalog update unexpectedly succeeded without pnpm")
+	for name, in := range map[string]string{
+		"several lines": "catalog:\n  lib: >-\n    ^1.0.0\n",
+		"YAML alias":    "x: &v ^1.0.0\ncatalog:\n  lib: *v\n",
+		"YAML anchor":   "catalog:\n  lib: &v ^1.0.0\n  other: *v\n",
+		"YAML merge":    "x: &base\n  lib: ^1.0.0\ncatalog:\n  <<: *base\ncatalogs:\n  old:\n    <<: *base\n",
+	} {
+		if got, err := SetCatalogVersion([]byte(in), "", "lib", "^2.0.0"); err == nil {
+			t.Errorf("%s: wrote %q, want an error", name, got)
+		}
 	}
-	if !result.MutationApplied {
-		t.Fatal("MutationApplied = false after catalog file was written")
-	}
-	if !result.OutcomeUnknown {
-		t.Fatal("OutcomeUnknown = false after catalog edit succeeded but install did not")
+	if got, err := SetCatalogVersion([]byte("catalog:\n  lib: 1.0.0\n"), "", "lib", "> 2.0.0"); err == nil {
+		t.Errorf("wrote a version YAML reads differently: %q", got)
 	}
 }

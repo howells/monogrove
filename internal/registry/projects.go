@@ -1,10 +1,11 @@
 package registry
 
 import (
+	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -12,157 +13,224 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// UseRegistries sets the registry for packages whose projects don't use the
-// default one, replacing any set before.
-func (c *Client) UseRegistries(registries map[string]string) {
-	c.registriesMu.Lock()
-	defer c.registriesMu.Unlock()
-	c.registries = registries
+// source is where the scanned projects get a package from.
+type source struct {
+	registry string
+	signedIn bool
+	err      error // why the registry isn't known
 }
 
-func (c *Client) registryFor(packageName string) string {
-	c.registriesMu.RLock()
-	registry := c.registries[packageName]
-	c.registriesMu.RUnlock()
-	switch registry {
-	case "":
-		return c.npmConfig.registryFor(packageName, c.baseURL)
-	case scanner.PublicRegistry:
-		return c.baseURL
-	default:
-		return registry
+func (s source) public() bool { return s.registry == scanner.PublicRegistry && !s.signedIn }
+
+// sourceOf returns where a package comes from, given the registry its lockfile
+// names, if any. A lockfile can name the server a private registry keeps its
+// files on, so the registry in the settings comes before any but npm's.
+//
+// A package installed from npm can be looked up there even if the settings can't
+// be read: npm has already been asked for it.
+func (cfg npmConfig) sourceOf(name, locked, fallback string) source {
+	registry := cfg.registryFor(name, fallback)
+	switch {
+	case locked == scanner.PublicRegistry, locked != "" && registry == scanner.PublicRegistry:
+		registry = locked
+	case cfg.unreadable != nil:
+		return source{signedIn: true, err: cfg.unreadable}
 	}
+	return source{registry: registry, signedIn: cfg.signedInFor(name, registry)}
 }
 
-// PackageRegistries finds the packages that don't come from the default
-// registry. The lockfile's own record is the best evidence, then the settings
-// of the project that asks for the package. A name is only treated as private
-// when no project gets it from anywhere public.
-func PackageRegistries(projects []scanner.Project, nodes []scanner.ResolvedNode) map[string]string {
-	type use struct{ project, name string }
+// UseProjects works out where the projects get each of their packages, replacing
+// what an earlier call found.
+//
+// Projects can disagree about a name. One of them having installed it from npm
+// without signing in shows that it is public. Settings alone don't: a project
+// that was never installed may just be missing them. So any sign that the name
+// is private comes before those.
+func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.ResolvedNode) {
+	type claim struct {
+		source
+		installed bool
+	}
+	trust := func(c claim) int {
+		switch {
+		case c.installed && c.public():
+			return 0
+		case !c.public():
+			return 1
+		default:
+			return 2
+		}
+	}
+	best := map[string]claim{}
+	add := func(name string, found claim) {
+		known, ok := best[name]
+		if !ok || cmp.Or(cmp.Compare(trust(found), trust(known)), cmp.Compare(found.registry, known.registry)) < 0 {
+			best[name] = found
+		}
+	}
+
+	shared := c.settings()
+	if c.rootDir != "" {
+		shared = loadNPMConfig(c.rootDir) // someone may have signed in since
+	}
 	configs := map[string]npmConfig{}
-	seen := map[string]map[string]bool{}
-	located := map[use]bool{}
-	add := func(name, registry string) {
-		if seen[name] == nil {
-			seen[name] = map[string]bool{}
-		}
-		seen[name][strings.TrimRight(registry, "/")] = true
-	}
 	for _, project := range projects {
-		configs[project.Path] = projectConfig(project)
+		configs[project.Path] = c.projectConfig(shared, project)
 	}
+	type use struct{ project, name string }
+	installed := map[use]bool{}
 	for _, node := range nodes {
-		located[use{node.ProjectPath, node.Name}] = true
-		registry := node.Registry
-		if registry == "" {
-			registry = configs[node.ProjectPath].registryFor(node.Name, "")
-		}
-		add(node.Name, registry)
+		installed[use{node.ProjectPath, node.Name}] = true
+		add(node.Name, claim{configs[node.ProjectPath].sourceOf(node.Name, node.Registry, scanner.PublicRegistry), true})
 	}
 	for _, project := range projects {
 		for _, dep := range project.Dependencies {
 			name := dep.RegistryPackageName()
-			if !dep.Unpublished && !located[use{project.Path, name}] {
-				add(name, configs[project.Path].registryFor(name, ""))
+			if !dep.Unpublished && !installed[use{project.Path, name}] {
+				add(name, claim{configs[project.Path].sourceOf(name, "", scanner.PublicRegistry), false})
 			}
 		}
 	}
-	registries := map[string]string{}
-	for name, found := range seen {
-		switch {
-		case found[scanner.PublicRegistry]:
-			registries[name] = scanner.PublicRegistry
-		case found[""]: // the default
-		default:
-			choices := []string{}
-			for registry := range found {
-				choices = append(choices, registry)
-			}
-			registries[name] = slices.Min(choices)
-		}
+
+	sources := make(map[string]source, len(best))
+	for name, claim := range best {
+		sources[name] = claim.source
 	}
-	return registries
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	c.npmConfig, c.sources = shared, sources
 }
 
-// projectConfig reads the registries a project selects, for itself or for its
-// whole monorepo. Tokens in these files are ignored; see loadNPMConfig.
-func projectConfig(project scanner.Project) npmConfig {
-	cfg := newNPMConfig()
-	dirs := []string{project.Path}
-	if project.MonorepoRoot != "" && project.MonorepoRoot != project.Path {
-		dirs = []string{project.MonorepoRoot, project.Path}
+// sourceOf returns where a package comes from: what the projects say, or the
+// user's own settings for a package none of them has.
+func (c *Client) sourceOf(packageName string) source {
+	c.settingsMu.RLock()
+	settings := c.npmConfig
+	found, ok := c.sources[packageName]
+	c.settingsMu.RUnlock()
+	if !ok {
+		return settings.sourceOf(packageName, "", c.baseURL)
 	}
-	for _, dir := range dirs {
-		readNPMRC(filepath.Join(dir, ".npmrc"), &cfg, false, false)
+	if found.registry == scanner.PublicRegistry {
+		found.registry = c.baseURL
+	}
+	return found
+}
+
+func (c *Client) registryFor(packageName string) string { return c.sourceOf(packageName).registry }
+
+// projectConfig adds to the shared settings those that apply to a project, from
+// each folder from the scanned one down to it.
+func (c *Client) projectConfig(shared npmConfig, project scanner.Project) npmConfig {
+	cfg := shared.clone()
+	if home, err := os.UserHomeDir(); err == nil && c.rootDir != "" {
 		switch project.PackageManager {
 		case scanner.Yarn:
-			readYarnConfig(dir, &cfg)
+			cfg.readYarnConfig(home)
 		case scanner.Bun:
-			readBunConfig(dir, &cfg)
+			cfg.readBunConfig(filepath.Join(home, ".bunfig.toml"))
+		}
+	}
+	for _, dir := range scanner.FoldersDownTo(cmp.Or(c.rootDir, project.MonorepoRoot), project.Path) {
+		cfg.readNPMRC(filepath.Join(dir, ".npmrc"), false)
+		switch project.PackageManager {
+		case scanner.PNPM:
+			cfg.readPNPMConfig(dir)
+		case scanner.Yarn:
+			cfg.readYarnConfig(dir)
+		case scanner.Bun:
+			cfg.readBunConfig(filepath.Join(dir, "bunfig.toml"))
 		}
 	}
 	return cfg
 }
 
-var yarn1Registry = regexp.MustCompile(`(?m)^"?(?:(@[^:"\s]+):)?registry"?\s+"?([^"\s]+)`)
-
-func readYarnConfig(dir string, cfg *npmConfig) {
-	if contents, err := os.ReadFile(filepath.Join(dir, ".yarnrc")); err == nil {
-		for _, match := range yarn1Registry.FindAllStringSubmatch(string(contents), -1) {
-			cfg.setRegistry(match[1], match[2])
+func (cfg *npmConfig) readPNPMConfig(dir string) {
+	var pnpm struct {
+		Registries map[string]string `yaml:"registries"`
+	}
+	path := filepath.Join(dir, "pnpm-workspace.yaml")
+	if err := yaml.Unmarshal(cfg.readSettings(path), &pnpm); err != nil {
+		cfg.cannotRead(fmt.Errorf("%s: %w", path, err))
+		return
+	}
+	for scope, registry := range pnpm.Registries {
+		if scope == "default" {
+			cfg.setRegistry("", registry)
+		} else {
+			cfg.setScope(path, scope, registry, false)
 		}
-	}
-	contents, err := os.ReadFile(filepath.Join(dir, ".yarnrc.yml"))
-	if err != nil {
-		return
-	}
-	var yarn struct {
-		Registry string `yaml:"npmRegistryServer"`
-		Scopes   map[string]struct {
-			Registry string `yaml:"npmRegistryServer"`
-		} `yaml:"npmScopes"`
-	}
-	if yaml.Unmarshal(contents, &yarn) != nil {
-		return
-	}
-	cfg.setRegistry("", yarn.Registry)
-	for scope, settings := range yarn.Scopes {
-		cfg.setRegistry("@"+scope, settings.Registry)
 	}
 }
 
-func readBunConfig(dir string, cfg *npmConfig) {
+var yarn1Registry = regexp.MustCompile(`(?m)^"?(?:(@[^:"\s]+):)?registry"?\s+"?([^"\s]+)`)
+
+type yarnRegistry struct {
+	Server string `yaml:"npmRegistryServer"`
+	Token  string `yaml:"npmAuthToken"`
+	Ident  string `yaml:"npmAuthIdent"`
+}
+
+func (r yarnRegistry) signedIn() bool { return r.Token != "" || r.Ident != "" }
+
+func (cfg *npmConfig) readYarnConfig(dir string) {
+	for _, match := range yarn1Registry.FindAllStringSubmatch(string(cfg.readSettings(filepath.Join(dir, ".yarnrc"))), -1) {
+		cfg.setRegistry(match[1], match[2])
+	}
+	var yarn struct {
+		yarnRegistry `yaml:",inline"`
+		Scopes       map[string]yarnRegistry `yaml:"npmScopes"`
+		Registries   map[string]yarnRegistry `yaml:"npmRegistries"`
+	}
+	path := filepath.Join(dir, ".yarnrc.yml")
+	if err := yaml.Unmarshal(cfg.readSettings(path), &yarn); err != nil {
+		cfg.cannotRead(fmt.Errorf("%s: %w", path, err))
+		return
+	}
+	cfg.setRegistry("", yarn.Server)
+	if yarn.signedIn() {
+		cfg.signIn(cfg.registryFor("", scanner.PublicRegistry))
+	}
+	for scope, settings := range yarn.Scopes {
+		cfg.setScope(path, "@"+scope, settings.Server, settings.signedIn())
+	}
+	for registry, settings := range yarn.Registries {
+		if settings.signedIn() {
+			cfg.signIn(registry)
+		}
+	}
+}
+
+func (cfg *npmConfig) readBunConfig(path string) {
 	var bun struct {
 		Install struct {
 			Registry any            `toml:"registry"`
 			Scopes   map[string]any `toml:"scopes"`
 		} `toml:"install"`
 	}
-	if _, err := toml.DecodeFile(filepath.Join(dir, "bunfig.toml"), &bun); err != nil {
+	if _, err := toml.Decode(string(cfg.readSettings(path)), &bun); err != nil {
+		cfg.cannotRead(fmt.Errorf("%s: %w", path, err))
 		return
 	}
-	cfg.setRegistry("", bunRegistryURL(bun.Install.Registry))
-	for scope, registry := range bun.Install.Scopes {
-		cfg.setRegistry("@"+strings.TrimPrefix(scope, "@"), bunRegistryURL(registry))
+	registry, signedIn := bunRegistry(bun.Install.Registry)
+	cfg.setRegistry("", registry)
+	if signedIn {
+		cfg.signIn(cfg.registryFor("", scanner.PublicRegistry))
+	}
+	for name, settings := range bun.Install.Scopes {
+		registry, signedIn := bunRegistry(settings)
+		cfg.setScope(path, "@"+strings.TrimPrefix(name, "@"), registry, signedIn)
 	}
 }
 
-// bunRegistryURL reads a registry given as an address or as a table with one.
-func bunRegistryURL(value any) string {
-	if table, ok := value.(map[string]any); ok {
-		value = table["url"]
+// bunRegistry reads a registry given as an address, or as a table that can also
+// have a token, or a username and password.
+func bunRegistry(value any) (address string, signedIn bool) {
+	table, ok := value.(map[string]any)
+	if !ok {
+		address, _ = value.(string)
+		return address, false
 	}
-	address, _ := value.(string)
-	return address
-}
-
-func (cfg *npmConfig) setRegistry(scope, registry string) {
-	switch {
-	case registry == "":
-	case scope == "":
-		cfg.defaultRegistry = registry
-	default:
-		cfg.scopeRegistries[scope] = registry
-	}
+	address, _ = table["url"].(string)
+	return address, table["token"] != nil || table["password"] != nil
 }

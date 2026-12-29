@@ -5,6 +5,7 @@ package updater
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -73,27 +74,10 @@ func ValidatePackageName(packageName string) error {
 	return nil
 }
 
-// BuildUpdateCommand creates the argv for updating a single package in a
-// project, without running it.
-func BuildUpdateCommand(pm scanner.PackageManager, packageName string) (Command, error) {
-	return BuildUpdateCommandForDependency(pm, scanner.Production, packageName, "latest")
-}
-
-// BuildUpdateCommandForDependency creates an update command that preserves
-// whether the package lives in dependencies or devDependencies, and targets
-// an explicit version (use "latest" for the dist-tag, or a specific version
-// like "5.6.3").
-func BuildUpdateCommandForDependency(pm scanner.PackageManager, kind scanner.DependencyKind, packageName string, targetVersion string) (Command, error) {
-	if err := ValidatePackageName(packageName); err != nil {
-		return Command{}, err
-	}
-	return BuildUpdateCommandForDependencySpec(pm, kind, packageName, "", targetVersion)
-}
-
-// BuildUpdateCommandForDependencySpec creates an update command for a manifest
+// BuildUpdateCommand creates an update command for a manifest
 // dependency. When registryName differs from packageName, the dependency is an
 // npm alias and the install spec must preserve that alias relationship.
-func BuildUpdateCommandForDependencySpec(pm scanner.PackageManager, kind scanner.DependencyKind, packageName string, registryName string, targetVersion string) (Command, error) {
+func BuildUpdateCommand(pm scanner.PackageManager, kind scanner.DependencyKind, packageName string, registryName string, targetVersion string) (Command, error) {
 	if err := ValidatePackageName(packageName); err != nil {
 		return Command{}, err
 	}
@@ -155,30 +139,11 @@ func BuildUpdateCommandForDependencySpec(pm scanner.PackageManager, kind scanner
 	}
 }
 
-// BuildUpdateAllCommand creates the command to update all dependencies
-// in a project. This runs the package manager's built-in update command.
-func BuildUpdateAllCommand(pm scanner.PackageManager) Command {
-	switch pm {
-	case scanner.PNPM:
-		return Command{Name: "pnpm", Args: []string{"update", "--latest"}}
-	case scanner.Yarn:
-		return Command{Name: "yarn", Args: []string{"upgrade", "--latest"}}
-	case scanner.Bun:
-		return Command{Name: "bun", Args: []string{"update"}}
-	default:
-		return Command{Name: "npm", Args: []string{"update"}}
-	}
-}
-
 // RunUpdate runs command in projectPath. The process gets its own group, so
-// cancelling ctx also stops anything the package manager started.
-func RunUpdate(ctx context.Context, projectPath string, command Command) *UpdateResult {
-	return runUpdateValidated(ctx, projectPath, command, nil)
-}
-
-// runUpdateValidated calls validate immediately before starting the process, so
-// the caller can check that nothing has changed since the dry run.
-func runUpdateValidated(ctx context.Context, projectPath string, command Command, validate func() error) *UpdateResult {
+// cancelling ctx also stops anything the package manager started. validate, if
+// given, is called immediately before the process starts, so the caller can
+// check that nothing has changed since the dry run.
+func RunUpdate(ctx context.Context, projectPath string, command Command, validate func() error) *UpdateResult {
 	result := &UpdateResult{
 		Command: command.String(),
 	}
@@ -209,6 +174,9 @@ func runUpdateValidated(ctx context.Context, projectPath string, command Command
 	output := newLimitedOutput(maxCapturedOutputBytes)
 	cmd.Stdout = output
 	cmd.Stderr = output
+	// A background process the package manager leaves behind, such as a build
+	// daemon, can keep the output open. Don't wait for it.
+	cmd.WaitDelay = processTerminationGracePeriod
 
 	if validate != nil {
 		if err := validate(); err != nil {
@@ -245,7 +213,7 @@ func runUpdateValidated(ctx context.Context, projectPath string, command Command
 		result.Success = false
 		return result
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		result.Error = err.Error()
 		result.Success = false
 	} else {
@@ -253,12 +221,6 @@ func runUpdateValidated(ctx context.Context, projectPath string, command Command
 	}
 
 	return result
-}
-
-// RunUpdateValidated is RunUpdate with a check immediately before the package
-// manager starts.
-func RunUpdateValidated(ctx context.Context, projectPath string, command Command, validate func() error) *UpdateResult {
-	return runUpdateValidated(ctx, projectPath, command, validate)
 }
 
 type limitedOutput struct {
@@ -327,11 +289,4 @@ func waitForProcessGroupExit(cmd *exec.Cmd, waitCh <-chan error) error {
 		waitErr = <-waitCh
 	}
 	return waitErr
-}
-
-func truncateOutput(output string, maxBytes int) string {
-	if maxBytes <= 0 || len(output) <= maxBytes {
-		return output
-	}
-	return output[:maxBytes] + "\n... output truncated ..."
 }

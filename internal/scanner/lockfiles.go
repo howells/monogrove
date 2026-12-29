@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -20,8 +21,18 @@ import (
 func parseLockfile(root string, manager PackageManager, contents []byte, readFile func(string) ([]byte, error)) (*graphLock, error) {
 	switch manager {
 	case PNPM:
-		lock := &graphLock{}
-		return lock, yaml.Unmarshal(pnpmMainDocument(contents), lock)
+		var lock struct {
+			graphLock    `yaml:",inline"`
+			pnpmLockfile `yaml:",inline"`
+		}
+		if err := yaml.Unmarshal(pnpmMainDocument(contents), &lock); err != nil {
+			return nil, err
+		}
+		lock.graphLock.Importers = lock.pnpmLockfile.importers(lock.LockfileVersion)
+		if lock.Snapshots == nil && pnpm9(lock.LockfileVersion) {
+			lock.Snapshots = map[string]graphPackage{}
+		}
+		return &lock.graphLock, nil
 	case Bun:
 		return parseBunLockfile(contents)
 	case Yarn:
@@ -97,6 +108,8 @@ func parseBunLockfile(contents []byte) (*graphLock, error) {
 		// A tarball, Git or folder source names no published version to check.
 		if !strings.ContainsAny(source, ":/") {
 			entry.Version = source
+		} else if entry.Resolved == "" {
+			entry.Resolved = source
 		}
 		lock.Packages[bunPackagePath(key, workspaces)] = entry
 	}
@@ -173,6 +186,17 @@ type yarnEntry struct {
 	} `yaml:"dependenciesMeta"`
 }
 
+// archive returns the address Yarn 2 and later record for a package whose
+// registry doesn't use npm's usual ones.
+func (e yarnEntry) archive() string {
+	_, bindings, _ := strings.Cut(e.Resolution, "::")
+	values, err := url.ParseQuery(bindings)
+	if err != nil {
+		return ""
+	}
+	return values.Get("__archiveUrl")
+}
+
 // key identifies what an entry installed, in the form pnpmIdentity reads:
 // name@version from a registry, and name@address from anywhere else.
 func (e yarnEntry) key(name, wanted string) string {
@@ -190,7 +214,9 @@ func (e yarnEntry) key(name, wanted string) string {
 	if !publishedSpec(wanted) {
 		return name + "@" + wanted
 	}
-	if _, published := registryOf(name, e.Resolved); !published {
+	_, published := registryOf(name, e.Resolved)
+	// Some registries serve files from addresses unlike npm's.
+	if !published && !strings.HasPrefix(e.Resolved, "https://") && !strings.HasPrefix(e.Resolved, "http://") {
 		return name + "@" + e.Resolved
 	}
 	return name + "@" + e.Version
@@ -264,7 +290,9 @@ func parseYarnLockfile(root string, contents []byte, readFile func(string) ([]by
 	}
 	for key, entry := range resolved {
 		snapshot := graphPackage{Dependencies: map[string]string{}, OptionalDependencies: map[string]string{}}
-		if !modern {
+		if modern {
+			snapshot.Resolved = entry.archive()
+		} else {
 			snapshot.Resolved = entry.Resolved
 		}
 		for name, wanted := range entry.Dependencies {

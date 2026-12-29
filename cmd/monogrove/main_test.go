@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/desktop"
 	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
@@ -108,103 +109,44 @@ func TestWriteLoadDiagnosticsSeparatesPrivacySkipsFromFailures(t *testing.T) {
 	}
 }
 
-// TestResolveRootDirReturnsEmptyWhenNoSource checks that rootDir is empty when
-// there is no flag, environment variable or config. main() then runs first-run
-// setup.
-func TestResolveRootDirReturnsEmptyWhenNoSource(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // ensure no on-disk config
-	root, rest, err := resolveRootDir([]string{"scan", "--json"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
-	}
-	if root != "" {
-		t.Fatalf("root = %q, want empty (signals first-run)", root)
-	}
-	if strings.Join(rest, ",") != "scan,--json" {
-		t.Fatalf("rest = %v, want [scan --json]", rest)
-	}
-}
-
-// TestResolveRootDirReadsConfig checks that a folder saved by the picker or
-// `monogrove config set-root` is used on later runs.
-func TestResolveRootDirReadsConfig(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "")
-	xdg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", xdg)
-
-	// Pre-seed the config the way `monogrove config set-root` would.
-	if err := os.MkdirAll(filepath.Join(xdg, "monogrove"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(
-		filepath.Join(xdg, "monogrove", "config.json"),
-		[]byte(`{"version":1,"rootPath":"/srv/saved"}`),
-		0o644,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	root, _, err := resolveRootDir([]string{"scan"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
-	}
-	if root != "/srv/saved" {
-		t.Fatalf("root = %q, want /srv/saved", root)
+func TestTheProjectsFolderComesFromTheFlagThenTheEnvironmentThenTheSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, tc := range []struct{ flag, env, saved, want string }{
+		{"", "", "", ""}, // nobody has chosen one yet
+		{"", "", "/srv/saved", "/srv/saved"},
+		{"", "/srv/env", "/srv/saved", "/srv/env"},
+		{"/srv/flag", "/srv/env", "/srv/saved", "/srv/flag"},
+		{"~/oss", "", "", filepath.Join(home, "oss")},
+	} {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("MONOGROVE_ROOT", tc.env)
+		if tc.saved != "" {
+			if err := config.Save(&config.Config{RootPath: tc.saved}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := findRoot(tc.flag); err != nil || got != tc.want {
+			t.Errorf("%+v: got %q, %v", tc, got, err)
+		}
 	}
 }
 
-func TestResolveRootDirFlag(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "/should/be/ignored")
-	root, rest, err := resolveRootDir([]string{"--root", "/tmp/work", "outdated"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
+func TestTakeRoot(t *testing.T) {
+	for _, tc := range []struct{ args, root, rest string }{
+		{"scan --json", "", "scan --json"},
+		{"--root /tmp/work outdated", "/tmp/work", "outdated"},
+		{"scan --root=/tmp/work --json", "/tmp/work", "scan --json"},
+	} {
+		root, rest, err := takeRoot(strings.Fields(tc.args))
+		if err != nil || root != tc.root || strings.Join(rest, " ") != tc.rest {
+			t.Errorf("%s: got %q, %q, %v", tc.args, root, rest, err)
+		}
 	}
-	if root != "/tmp/work" {
-		t.Fatalf("root = %q, want /tmp/work", root)
-	}
-	if strings.Join(rest, ",") != "outdated" {
-		t.Fatalf("rest = %v, want [outdated]", rest)
-	}
-}
-
-func TestResolveRootDirFlagEqualsForm(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "")
-	root, _, err := resolveRootDir([]string{"--root=/tmp/work", "scan"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
-	}
-	if root != "/tmp/work" {
-		t.Fatalf("root = %q, want /tmp/work", root)
-	}
-}
-
-func TestResolveRootDirEnvFallback(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "/srv/monorepo")
-	root, _, err := resolveRootDir([]string{"scan"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
-	}
-	if root != "/srv/monorepo" {
-		t.Fatalf("root = %q, want /srv/monorepo", root)
-	}
-}
-
-func TestResolveRootDirExpandsTilde(t *testing.T) {
-	t.Setenv("MONOGROVE_ROOT", "")
-	home, _ := os.UserHomeDir()
-	root, _, err := resolveRootDir([]string{"--root", "~/oss"})
-	if err != nil {
-		t.Fatalf("resolveRootDir returned error: %v", err)
-	}
-	if root != filepath.Join(home, "oss") {
-		t.Fatalf("root = %q, want %q", root, filepath.Join(home, "oss"))
-	}
-}
-
-func TestResolveRootDirRejectsBareFlag(t *testing.T) {
-	if _, _, err := resolveRootDir([]string{"--root"}); err == nil {
-		t.Fatal("resolveRootDir returned nil error for --root with no value")
+	for _, args := range []string{"--root", "--root=", "--root --json scan"} {
+		if _, _, err := takeRoot(strings.Fields(args)); err == nil {
+			t.Errorf("%s was accepted", args)
+		}
 	}
 }
 
@@ -267,7 +209,7 @@ func TestParseUpdateOptionsRejectsAllWithProjects(t *testing.T) {
 
 func TestRunUpdateRequiresConfirmation(t *testing.T) {
 	if os.Getenv("MONOGROVE_TEST_RUN_UPDATE_REQUIRES_CONFIRMATION") == "1" {
-		runUpdate(t.TempDir(), "react", updateOptions{})
+		runUpdateCommand(t.TempDir(), []string{"react"})
 		return
 	}
 
@@ -318,8 +260,8 @@ func TestParseUpdateOptionsAcceptsPayloadJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseUpdateOptions returned error: %v", err)
 	}
-	if opts.payloadPackage != "typescript" {
-		t.Fatalf("payloadPackage = %q, want typescript", opts.payloadPackage)
+	if opts.packageName != "typescript" {
+		t.Fatalf("packageName = %q, want typescript", opts.packageName)
 	}
 	if strings.Join(opts.projects, ",") != "alpha" {
 		t.Fatalf("projects = %v, want alpha", opts.projects)
@@ -415,5 +357,40 @@ func TestPlanUpdatesErrorsWhenSelectedProjectIsCurrent(t *testing.T) {
 
 	if _, err := desktop.BuildUpdatePlan(result, nil, "typescript", []string{"beta"}, desktop.StrategyLatest); err == nil {
 		t.Fatal("planUpdates returned nil error for selected current project")
+	}
+}
+
+func TestCheckListsTheWorstFirstAndKeepsVulnerablePackagesWithNoLatest(t *testing.T) {
+	project := scanner.Project{Name: "demo", Dependencies: []scanner.Dependency{
+		{Name: "a", Current: "1.0.0", Latest: "1.0.1", Severity: scanner.Patch},
+		{Name: "b", Current: "1.0.0", Latest: "2.0.0", Severity: scanner.Major},
+		{Name: "c", Current: "1.0.0", Latest: "1.0.0", Severity: scanner.Current},
+		{Name: "d", Current: "1.0.0", Severity: scanner.Critical, SecuritySeverity: "HIGH"},
+		{Name: "e", Current: "1.0.0", Latest: "1.1.0", Severity: scanner.Minor},
+	}}
+
+	var out strings.Builder
+	writeHealth(&out, project)
+	want := `  vulnerable 1
+  major      1
+  minor      1
+  patch      1
+  current    1
+
+  [HIGH] d                              1.0.0 → latest version not found
+  [MAJOR] b                              1.0.0 → 2.0.0
+  [MINOR] e                              1.0.0 → 1.1.0
+  [PATCH] a                              1.0.0 → 1.0.1
+`
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+
+	var names []string
+	for _, dep := range newCheckResponse(project).Dependencies {
+		names = append(names, dep.Name)
+	}
+	if got := strings.Join(names, ""); got != "dbeac" {
+		t.Errorf("JSON order = %q, want dbeac", got)
 	}
 }

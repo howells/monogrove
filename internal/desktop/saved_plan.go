@@ -115,5 +115,6 @@ func (s *Service) RunSavedPlan(ctx context.Context, req UpdateRequest, progress 
 		return nil, err
 	}
 	// Keep the claim as a replay guard, including after failed execution.
-	return s.runPlan(ctx, plan, progress)
+	run, err := s.runPlan(ctx, plan, progress)
+	return run, explained(err)
 }

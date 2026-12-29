@@ -49,7 +49,7 @@ func TestLockfileRefreshIsRefusedForBunAndYarn(t *testing.T) {
 		}
 		targets, err := s.transitiveSecurityTargets(context.Background(), result, "child", "", []string{"app"})
 		server.Close()
-		if err == nil || !strings.Contains(err.Error(), "with npm and pnpm") {
+		if err == nil || !strings.Contains(err.Error(), "with npm or pnpm") {
 			t.Fatalf("%s: targets = %+v, err = %v", lockfile, targets, err)
 		}
 	}

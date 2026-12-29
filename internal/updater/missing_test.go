@@ -41,7 +41,7 @@ func TestMissingPackageManagerError_Unknown(t *testing.T) {
 
 func TestRunUpdate_MissingBinaryReturnsFriendlyError(t *testing.T) {
 	cmd := Command{Name: "pnpm-totally-not-installed-12345", Args: []string{"add", "lodash"}}
-	result := RunUpdate(context.Background(), t.TempDir(), cmd)
+	result := RunUpdate(context.Background(), t.TempDir(), cmd, nil)
 
 	if result.Success {
 		t.Fatal("expected failure for missing binary")

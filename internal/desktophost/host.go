@@ -5,6 +5,7 @@ package desktophost
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,7 +224,9 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 		if !ok {
 			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid investigation parameters", nil)
 		}
-		h.session.Lock()
+		if err := lockContext(ctx, &h.session); err != nil {
+			return nil, err
+		}
 		defer h.session.Unlock()
 		service, ok := h.service.(interface {
 			Investigate(context.Context, desktop.InvestigationRequest) (*desktop.Investigation, error)
@@ -244,7 +247,9 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 		if !ok {
 			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid permission parameters", nil)
 		}
-		h.session.Lock()
+		if err := lockContext(ctx, &h.session); err != nil {
+			return nil, err
+		}
 		defer h.session.Unlock()
 		service, ok := h.service.(interface{ SetAdvisoryPermission(string, bool) error })
 		if !ok {
@@ -966,14 +971,15 @@ func installSymlink(source, destination string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return installError(err)
 	}
-	if info, err := os.Lstat(destination); err == nil && info.IsDir() {
-		return newError(CodeInstallInvalidTarget, "CLI destination is a directory", nil)
+	// Only replace a link, which is what an earlier install or Homebrew made.
+	if info, err := os.Lstat(destination); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		return newError(CodeInstallInvalidTarget, fmt.Sprintf("%s already exists and isn't a link; move it, then try again", destination), nil)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return installError(err)
 	}
 
-	temp := filepath.Join(dir, fmt.Sprintf(".monogrove-link-%d", os.Getpid()))
-	_ = os.Remove(temp)
+	// Symlink fails if the name is taken, so nothing is overwritten.
+	temp := filepath.Join(dir, ".monogrove-link-"+rand.Text())
 	if err := os.Symlink(source, temp); err != nil {
 		return installError(err)
 	}

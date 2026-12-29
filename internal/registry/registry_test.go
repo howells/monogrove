@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -206,14 +207,13 @@ func TestFetchLatestUsesCache(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := cache.New(filepath.Join(t.TempDir(), "cache.json"), time.Hour)
-	if err := store.Set(cache.Entry{
-		Name:          CacheKey(server.URL, "react"),
+	store := cache.New[cache.Package](filepath.Join(t.TempDir(), "cache.json"), time.Hour)
+	if err := store.Set(map[string]cache.Package{CacheKey(server.URL, "react"): {
 		LatestVersion: "19.1.0",
 		MajorTips:     map[int]string{19: "19.1.0"},
 		Versions:      []string{"19.1.0"},
 		FetchedAt:     time.Now(),
-	}); err != nil {
+	}}); err != nil {
 		t.Fatalf("Set returned error: %v", err)
 	}
 
@@ -233,13 +233,12 @@ func TestFetchLatestUsesCache(t *testing.T) {
 func TestFetchLatestCacheIsScopedByRegistryURL(t *testing.T) {
 	t.Parallel()
 
-	store := cache.New(filepath.Join(t.TempDir(), "cache.json"), time.Hour)
-	if err := store.Set(cache.Entry{
-		Name:          CacheKey("https://registry.example.test", "react"),
+	store := cache.New[cache.Package](filepath.Join(t.TempDir(), "cache.json"), time.Hour)
+	if err := store.Set(map[string]cache.Package{CacheKey("https://registry.example.test", "react"): {
 		LatestVersion: "99.0.0",
 		MajorTips:     map[int]string{99: "99.0.0"},
 		FetchedAt:     time.Now(),
-	}); err != nil {
+	}}); err != nil {
 		t.Fatalf("Set returned error: %v", err)
 	}
 
@@ -280,7 +279,7 @@ func TestAdvisoryLookupAllowedOnlyForPublicPackages(t *testing.T) {
 	}
 
 	authenticated := New(WithoutCache())
-	authenticated.npmConfig.authTokens["registry.npmjs.org"] = "secret"
+	authenticated.npmConfig.signedIn["registry.npmjs.org"] = true
 	if reason := authenticated.AdvisoryLookupSkipReason("@acme/ui"); !errors.Is(reason, ErrAdvisoryAuthenticatedRegistry) {
 		t.Fatalf("scoped name while signed in: reason = %v, want ErrAdvisoryAuthenticatedRegistry", reason)
 	}
@@ -290,7 +289,7 @@ func TestAdvisoryLookupAllowedOnlyForPublicPackages(t *testing.T) {
 	}
 
 	authenticatedPrivate := New(WithBaseURL("https://registry.internal.example"), WithoutCache())
-	authenticatedPrivate.npmConfig.authTokens["registry.internal.example"] = "secret"
+	authenticatedPrivate.npmConfig.signedIn["registry.internal.example"] = true
 	if reason := authenticatedPrivate.AdvisoryLookupSkipReason("react"); !errors.Is(reason, ErrAdvisoryAuthenticatedRegistry) {
 		t.Fatalf("unscoped name on a private registry: reason = %v, want ErrAdvisoryAuthenticatedRegistry", reason)
 	}
@@ -332,4 +331,47 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return fn(request)
+}
+
+func TestAPackageWithOnlyPrereleasesIsCached(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		fmt.Fprint(w, `{"dist-tags":{"latest":"0.0.1-alpha.1"},"versions":{"0.0.1-alpha.1":{}}}`)
+	}))
+	defer server.Close()
+	client := New(WithBaseURL(server.URL), WithCache(cache.New[cache.Package](filepath.Join(t.TempDir(), "cache.json"), time.Hour)))
+	for range 2 {
+		if _, err := client.FetchLatest(context.Background(), "early"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if requests != 1 {
+		t.Errorf("asked %d times, want once", requests)
+	}
+}
+
+func TestCacheIsNotRewrittenWhenNothingIsNew(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	store := cache.New[cache.Package](path, time.Hour)
+	if err := store.Set(map[string]cache.Package{CacheKey("https://registry.npmjs.org", "react"): {LatestVersion: "19.0.0", FetchedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(WithCache(store)).FetchLatest(context.Background(), "react"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("the cache was written again (%v)", err)
+	}
+}
+
+func TestMajorTipsAcceptBuildMetadata(t *testing.T) {
+	tips := computeMajorTips(map[string]json.RawMessage{"1.0.0": nil, "1.0.1+build-7": nil, "1.1.0-beta.1": nil})
+	if tips[1] != "1.0.1+build-7" {
+		t.Errorf("tips = %v", tips)
+	}
 }

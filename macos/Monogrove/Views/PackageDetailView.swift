@@ -112,11 +112,14 @@ private struct PackageDetailHeader: View {
     private var reviewButton: some View {
         Button(action: reviewUpdate) {
             HStack(spacing: 6) {
-                if coordinator.update.isPlanning {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Text("Dry run")
-                }
+                // The label keeps its width while planning, so nothing beside it moves.
+                Text("Dry run")
+                    .opacity(coordinator.update.isPlanning ? 0 : 1)
+                    .overlay {
+                        if coordinator.update.isPlanning {
+                            ProgressView().controlSize(.mini)
+                        }
+                    }
                 if selectedProjectCount > 0 {
                     MonogroveButtonCount(count: selectedProjectCount)
                 }

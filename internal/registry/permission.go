@@ -2,9 +2,10 @@ package registry
 
 import (
 	"fmt"
+	"net/url"
+
 	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/updater"
-	"net/url"
 )
 
 func (c *Client) permissionKey(name string) string {
@@ -16,7 +17,11 @@ func (c *Client) SetAdvisoryPermission(name string, allowed bool) error {
 	if err := updater.ValidatePackageName(name); err != nil {
 		return err
 	}
-	parsed, err := url.Parse(c.registryFor(name))
+	source := c.sourceOf(name)
+	if source.err != nil {
+		return source.err
+	}
+	parsed, err := url.Parse(source.registry)
 	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return fmt.Errorf("registry identity must not contain credentials or query data")
 	}

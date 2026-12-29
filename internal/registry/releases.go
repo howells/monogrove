@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -46,24 +44,29 @@ func (c *Client) ReleaseEvidence(ctx context.Context, name, version string) Rele
 		return r
 	}
 	key := c.permissionKey(name) + "@" + version
-	dir, _ := os.UserCacheDir()
-	filename := filepath.Join(dir, "monogrove", "release-cache.json")
-	previous := map[string]Release{}
-	if b, err := os.ReadFile(filename); err == nil {
-		json.Unmarshal(b, &previous)
-	}
-	old, exists := previous[key]
-	if exists && !cache.Forced(ctx) && time.Since(old.FetchedAt) < 24*time.Hour {
-		return old
+	if c.releases != nil && !cache.Forced(ctx) {
+		if known, ok := c.releases.Get(key); ok {
+			return known
+		}
 	}
 	fail := func(reason string) Release {
-		if exists {
-			r = old
-			r.Check.Stale = true
+		if c.releases != nil {
+			if old, ok := c.releases.GetAny(key); ok && old.Excerpt != "" {
+				r = old
+				r.Check.Stale = true
+			}
 		}
 		r.Check.Status = "unavailable"
 		r.Check.LastAttempt = now
 		r.Check.Reason = reason
+		return r
+	}
+	// Most packages publish no notes. Remembering that saves GitHub's few hourly
+	// requests for the ones that do.
+	none := func(reason string) Release {
+		r.Check.Reason = reason
+		r.FetchedAt = now
+		c.keepRelease(key, r)
 		return r
 	}
 	if c.githubPaused() {
@@ -92,12 +95,14 @@ func (c *Client) ReleaseEvidence(ctx context.Context, name, version string) Rele
 	raw = strings.Replace(raw, "git@github.com:", "https://github.com/", 1)
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return fail("Package does not list a GitHub repository")
+		return none("Package does not list a GitHub repository")
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return fail("Package repository URL is not a GitHub repository")
+		return none("Package repository URL is not a GitHub repository")
 	}
+	// Only the newest 100 releases are read. Each further page would use another
+	// of the few requests GitHub allows in an hour.
 	var releases []struct {
 		Title      string `json:"name"`
 		Tag        string `json:"tag_name"`
@@ -107,7 +112,9 @@ func (c *Client) ReleaseEvidence(ctx context.Context, name, version string) Rele
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 	}
-	if err := c.getReleaseJSON(ctx, "https://api.github.com/repos/"+url.PathEscape(parts[0])+"/"+url.PathEscape(parts[1])+"/releases?per_page=100", "", &releases); err != nil {
+	if err := c.getReleaseJSON(ctx, "https://api.github.com/repos/"+url.PathEscape(parts[0])+"/"+url.PathEscape(parts[1])+"/releases?per_page=100", "", &releases); errors.Is(err, errNoRelease) {
+		return none("The package's GitHub repository was not found")
+	} else if err != nil {
 		return fail(err.Error())
 	}
 	for _, release := range releases {
@@ -140,14 +147,23 @@ func (c *Client) ReleaseEvidence(ctx context.Context, name, version string) Rele
 		r.Excerpt = string(excerpt)
 		r.FetchedAt = now
 		r.Check = scanner.Check{Status: "checked", LastAttempt: now, LastSuccess: &now}
-		encoded, _ := json.Marshal(map[string]Release{key: r})
-		if err := cache.AtomicMerge(filename, encoded); err != nil {
-			r.Check.Reason = "Release notes loaded, but could not be cached"
-		}
+		c.keepRelease(key, r)
 		return r
 	}
-	return fail("No GitHub release notes found for this version")
+	return none("No GitHub release notes found for this version")
 }
+
+// Fetched is when the notes were looked up, for the cache.
+func (r Release) Fetched() time.Time { return r.FetchedAt }
+
+func (c *Client) keepRelease(key string, r Release) {
+	if c.releases != nil {
+		// The notes were read, so not being able to keep them is no failure.
+		_ = c.releases.Set(map[string]Release{key: r})
+	}
+}
+
+var errNoRelease = errors.New("release source returned HTTP 404")
 
 const githubLimitReason = "GitHub's hourly request limit was reached. Rescan later for more release notes"
 
@@ -178,16 +194,11 @@ func (c *Client) getReleaseJSON(ctx context.Context, endpoint, registryURL strin
 	}
 	req.Header.Set("Accept", "application/json")
 	if registryURL != "" {
-		if token := c.npmConfig.authTokenFor(registryURL); token != "" {
-			if !registryAllowsCredentials(registryURL) {
-				return fmt.Errorf("registry credentials require HTTPS")
-			}
-			req.Header.Set("Authorization", "Bearer "+token)
+		if err := c.authorize(req, registryURL); err != nil {
+			return err
 		}
 	}
-	client := *c.httpClient
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("release source unavailable")
 	}
@@ -195,6 +206,9 @@ func (c *Client) getReleaseJSON(ctx context.Context, endpoint, registryURL strin
 	if req.URL.Host == "api.github.com" && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
 		c.pauseGitHub(resp.Header)
 		return errors.New(githubLimitReason)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return errNoRelease
 	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("release source returned HTTP %d", resp.StatusCode)
@@ -218,7 +232,11 @@ func (c *Client) DependencyConstraints(ctx context.Context, name, version string
 		Dependencies map[string]string `json:"dependencies"`
 		Optional     map[string]string `json:"optionalDependencies"`
 	}
-	registryURL := c.registryFor(name)
+	source := c.sourceOf(name)
+	if source.err != nil {
+		return nil, source.err
+	}
+	registryURL := source.registry
 	if err := c.getReleaseJSON(ctx, registryURL+"/"+url.PathEscape(name)+"/"+url.PathEscape(version), registryURL, &meta); err != nil {
 		return nil, err
 	}

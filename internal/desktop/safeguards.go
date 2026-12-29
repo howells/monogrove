@@ -2,75 +2,72 @@ package desktop
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/scanner"
 )
 
+func workspaceRoot(p scanner.Project) string {
+	if p.MonorepoRoot != "" {
+		return p.MonorepoRoot
+	}
+	return p.Path
+}
+
+// attachBaseline records what the plan was reviewed against: the content of
+// every file that decides what gets installed, and the projects it can affect.
 func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.LoadResult) error {
+	projects := result.AllProjects
+	if len(projects) == 0 { // Tests and small callers may omit AllProjects.
+		projects = result.Scan.Projects
+	}
 	files := map[string]string{}
 	impacted := map[string]bool{}
 	roots := map[string]bool{}
-	for _, target := range plan.Projects {
-		root := target.Path
-		for _, p := range result.Scan.Projects {
-			if p.Path == target.Path && p.MonorepoRoot != "" {
-				root = p.MonorepoRoot
+	for i := range plan.Projects {
+		target := &plan.Projects[i]
+		target.Workspace = target.Path
+		for _, p := range projects {
+			if p.Path == target.Path {
+				target.Workspace = workspaceRoot(p)
 			}
 		}
-		roots[root] = true
-	}
-	for _, p := range result.AllProjects {
-		root := p.MonorepoRoot
-		if root == "" {
-			root = p.Path
-		}
-		if roots[root] {
-			impacted[p.Name] = true
-			files[filepath.Join(p.Path, "package.json")] = ""
+		roots[target.Workspace] = true
+		for _, folder := range scanner.FoldersDownTo(result.Scan.RootDir, target.Path) {
+			for _, name := range scanner.SettingsFiles {
+				files[filepath.Join(folder, name)] = ""
+			}
 		}
 	}
-	// Tests and small callers may omit AllProjects.
-	for _, p := range result.Scan.Projects {
-		root := p.MonorepoRoot
-		if root == "" {
-			root = p.Path
-		}
-		if roots[root] {
+	for _, p := range projects {
+		if roots[workspaceRoot(p)] {
 			impacted[p.Name] = true
 			files[filepath.Join(p.Path, "package.json")] = ""
 		}
 	}
 	for root := range roots {
-		for _, name := range []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb", ".npmrc"} {
+		for _, name := range scanner.DependencyFiles {
 			files[filepath.Join(root, name)] = ""
 		}
 	}
 	for i := range plan.Projects {
 		target := &plan.Projects[i]
-		source := result.AllProjects
-		if len(source) == 0 {
-			source = result.Scan.Projects
-		}
 		var fullGraph scanner.DependencyGraph
 		if target.LockRefresh {
-			fullGraph = scanner.ResolvedGraph(source)
+			fullGraph = scanner.ResolvedGraph(projects)
 		}
-		for _, p := range source {
+		for _, p := range projects {
 			if target.LockRefresh {
-				root := p.MonorepoRoot
-				if root == "" {
-					root = p.Path
-				}
-				if root == target.Path {
+				if workspaceRoot(p) == target.Path {
 					consumer := false
 					for _, node := range fullGraph.Nodes {
 						if node.Project == p.Name && node.Name == target.Package {
@@ -100,6 +97,12 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 					continue
 				}
 				target.Consumers = append(target.Consumers, p.Name)
+				if d.Source == scanner.VersionSourceLockfile {
+					if target.Installed == nil {
+						target.Installed = map[string]string{}
+					}
+					target.Installed[p.Name] = d.Current
+				}
 			}
 		}
 	}
@@ -110,6 +113,9 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 		hash, err := dependencyHash(file)
 		if err != nil {
 			return err
+		}
+		if scanned, ok := result.Scan.Inputs[file]; ok && scanned != hash {
+			return newServiceError(ErrorCodeStalePlan, "%s changed since the last scan; rescan before planning an update", file)
 		}
 		files[file] = hash
 	}
@@ -130,10 +136,40 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	plan.Verification = "Package-manager lifecycle scripts may run. Installed versions will be rechecked afterwards; tests and builds are not run."
 	return nil
 }
+
+// lockWorkspaces stops another Monogrove process, or another plan in this one,
+// from updating the same workspaces at the same time.
+func lockWorkspaces(plan *UpdatePlan) (release func(), err error) {
+	var roots []string
+	for _, target := range plan.Projects {
+		roots = append(roots, target.Workspace)
+	}
+	slices.Sort(roots) // One order for everyone, so that two plans can't each hold half.
+	var releases []func()
+	release = func() {
+		for _, r := range releases {
+			r()
+		}
+	}
+	for _, root := range slices.Compact(roots) {
+		unlock, err := config.TryLock(filepath.Join("updates", scanner.InputHash([]byte(root))[:24]))
+		if err != nil {
+			release()
+			if errors.Is(err, config.ErrLocked) {
+				return nil, newServiceError(ErrorCodeRefused, "another update is running in %s; try again when it finishes", root)
+			}
+			return nil, err
+		}
+		releases = append(releases, unlock)
+	}
+	return release, nil
+}
+
+// dependencyHash returns the hash the scan would have for a file.
 func dependencyHash(file string) (string, error) {
 	info, err := os.Lstat(file)
 	if os.IsNotExist(err) {
-		return "absent", nil
+		return scanner.AbsentInput, nil
 	}
 	if err != nil {
 		return "", err
@@ -145,8 +181,7 @@ func dependencyHash(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
+	return scanner.InputHash(b), nil
 }
 func checkBaseline(ctx context.Context, baseline map[string]string, checkGit bool) error {
 	for file, want := range baseline {
@@ -187,7 +222,7 @@ func checkDependencyGit(ctx context.Context, files map[string]string) error {
 			return err
 		}
 		if len(out) > 0 {
-			return fmt.Errorf("package.json or the lockfile has uncommitted changes in %s; commit or stash them before a dry run", dir)
+			return fmt.Errorf("package.json, the lockfile or package manager settings have uncommitted changes in %s; commit or stash them before a dry run", dir)
 		}
 	}
 	return nil

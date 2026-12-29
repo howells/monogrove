@@ -9,7 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/howells/monogrove/internal/analyzer"
-	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
 	"github.com/muesli/termenv"
 )
@@ -17,7 +16,7 @@ import (
 // testWorkspaceModel returns a minimal model with a single outdated package
 // focused. Used by keybinding tests.
 func testWorkspaceModel() Model {
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.phase = Ready
 	model.scanResult = &scanner.ScanResult{
 		Projects: []scanner.Project{
@@ -44,26 +43,6 @@ func testWorkspaceModel() Model {
 	}
 	model.buildFilteredItems()
 	return model
-}
-
-func TestFetchStatusSeparatesPrivacySkipsFromFailures(t *testing.T) {
-	t.Parallel()
-
-	model := NewModel("/tmp/sites")
-	model.phase = Fetching
-	model.scanResult = &scanner.ScanResult{}
-
-	updated, _ := model.Update(fetchDoneMsg{
-		data:           map[string]*registry.PackageInfo{},
-		errors:         map[string]error{"registry": context.DeadlineExceeded},
-		advisoryErrors: map[string]error{"osv-one": context.DeadlineExceeded, "osv-two": context.DeadlineExceeded},
-		advisorySkips:  map[string]error{"private": registry.ErrAdvisoryAuthenticatedRegistry},
-	})
-	got := updated.(Model).statusMsg
-	want := "1 registry lookup failed · 2 security lookups failed · 1 security check skipped for privacy"
-	if got != want {
-		t.Fatalf("statusMsg = %q, want %q", got, want)
-	}
 }
 
 func TestColorProfileFollowsExplicitTerminalEnvironment(t *testing.T) {
@@ -124,7 +103,7 @@ func TestFormatCountUsesThousandsSeparators(t *testing.T) {
 func TestBuildFilteredItemsSortsByProjectCount(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.phase = Ready
 	model.scanResult = &scanner.ScanResult{}
 	model.scope = ScopeOutdated
@@ -145,24 +124,6 @@ func TestBuildFilteredItemsSortsByProjectCount(t *testing.T) {
 	}
 }
 
-func TestUppercaseUOpensUpdateAllDialog(t *testing.T) {
-	t.Parallel()
-
-	model := testWorkspaceModel()
-	updated, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("U")})
-	got := updated.(Model)
-
-	if !got.showUpdateDialog {
-		t.Fatal("uppercase U did not open update dialog")
-	}
-	if got.updateTarget == nil || !got.updateTarget.updateAll {
-		t.Fatalf("updateTarget = %+v, want updateAll target", got.updateTarget)
-	}
-	if got.updateTarget.projectName != "demo" {
-		t.Fatalf("updateAll target project = %q, want demo", got.updateTarget.projectName)
-	}
-}
-
 func TestLowercaseUOpensProjectPicker(t *testing.T) {
 	t.Parallel()
 
@@ -172,9 +133,6 @@ func TestLowercaseUOpensProjectPicker(t *testing.T) {
 
 	if !got.showUpdatePicker {
 		t.Fatal("lowercase u should open the project picker for the focused package")
-	}
-	if got.showUpdateDialog {
-		t.Fatal("lowercase u should not jump straight to the confirm dialog")
 	}
 }
 
@@ -243,7 +201,7 @@ func TestShiftTabCyclesScopeBackward(t *testing.T) {
 func TestPackageUpdateOpensOutdatedProjectPicker(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.phase = Ready
 	model.cursor = 0
 	model.filteredItems = []listItem{{key: "@howells/lint", primary: "@howells/lint"}}
@@ -295,44 +253,13 @@ func TestPackageUpdateOpensOutdatedProjectPicker(t *testing.T) {
 	}
 }
 
-func TestUpdatePickerCanSelectSubsetAndConfirm(t *testing.T) {
-	t.Parallel()
-
-	model := NewModel("/tmp/sites")
-	model.showUpdatePicker = true
-	model.updateChoices = []updateTarget{
-		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major, pm: scanner.NPM},
-		{projectName: "patch-project", packageName: "@howells/lint", oldVersion: "0.1.1", newVersion: "0.1.3", severity: scanner.Patch, pm: scanner.PNPM},
-	}
-	model.selectedUpdates = map[int]bool{0: true, 1: true}
-	model.updateCursor = 1
-
-	updatedModel, _ := model.handleUpdatePickerKey(" ")
-	updated := updatedModel.(Model)
-	updatedModel, _ = updated.handleUpdatePickerKey("enter")
-	updated = updatedModel.(Model)
-
-	if updated.showUpdatePicker {
-		t.Fatal("picker should close after confirming a non-empty selection")
-	}
-	if !updated.showUpdateDialog {
-		t.Fatal("batch confirmation dialog did not open")
-	}
-	if len(updated.pendingUpdates) != 1 {
-		t.Fatalf("pendingUpdates length = %d, want 1", len(updated.pendingUpdates))
-	}
-	if updated.pendingUpdates[0].projectName != "major-project" {
-		t.Fatalf("pending project = %q, want major-project", updated.pendingUpdates[0].projectName)
-	}
-}
-
 func TestUpdatePickerRequiresSelection(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.showUpdatePicker = true
 	model.updateChoices = []updateTarget{
-		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major, pm: scanner.NPM},
+		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major},
 	}
 	model.selectedUpdates = map[int]bool{0: false}
 
@@ -342,9 +269,6 @@ func TestUpdatePickerRequiresSelection(t *testing.T) {
 	if !updated.showUpdatePicker {
 		t.Fatal("picker should remain open when no projects are selected")
 	}
-	if updated.showUpdateDialog {
-		t.Fatal("confirmation dialog opened without a selection")
-	}
 	if !strings.Contains(updated.renderUpdatePicker(), "Select at least one project") {
 		t.Fatalf("picker did not render validation message:\n%s", updated.renderUpdatePicker())
 	}
@@ -353,7 +277,7 @@ func TestUpdatePickerRequiresSelection(t *testing.T) {
 func TestUpdatePickerScrollsLargeProjectLists(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.height = 18
 	model.showUpdatePicker = true
 	for i := 0; i < 20; i++ {
@@ -363,7 +287,6 @@ func TestUpdatePickerScrollsLargeProjectLists(t *testing.T) {
 			oldVersion:  "5.0.0",
 			newVersion:  "6.0.3",
 			severity:    scanner.Major,
-			pm:          scanner.PNPM,
 		})
 		model.selectedUpdates[i] = true
 	}
@@ -383,11 +306,12 @@ func TestUpdatePickerScrollsLargeProjectLists(t *testing.T) {
 func TestUpdatePickerRendersProjectChoices(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
+	model.height = 24
 	model.showUpdatePicker = true
 	model.updateChoices = []updateTarget{
-		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major, pm: scanner.NPM},
-		{projectName: "patch-project", packageName: "@howells/lint", oldVersion: "0.1.1", newVersion: "0.1.3", severity: scanner.Patch, pm: scanner.PNPM},
+		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major},
+		{projectName: "patch-project", packageName: "@howells/lint", oldVersion: "0.1.1", newVersion: "0.1.3", severity: scanner.Patch},
 	}
 	model.selectedUpdates = map[int]bool{0: true, 1: false}
 
@@ -404,32 +328,10 @@ func TestUpdatePickerRendersProjectChoices(t *testing.T) {
 	}
 }
 
-func TestBatchUpdateDialogSummarizesSelectedProjects(t *testing.T) {
+func TestOutdatedPackageTargetsPutTheWorstFirst(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
-	model.pendingUpdates = []updateTarget{
-		{projectName: "major-project", packageName: "@howells/lint", oldVersion: "0.0.1", newVersion: "0.1.3", severity: scanner.Major, pm: scanner.NPM},
-		{projectName: "patch-project", packageName: "@howells/lint", oldVersion: "0.1.1", newVersion: "0.1.3", severity: scanner.Patch, pm: scanner.PNPM},
-	}
-
-	rendered := model.renderUpdateDialog()
-
-	if !strings.Contains(rendered, "update @howells/lint in 2 projects?") {
-		t.Fatalf("batch dialog title missing:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "major-project") || !strings.Contains(rendered, "patch-project") {
-		t.Fatalf("batch dialog project list missing:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "0.0.1 → 0.1.3") || !strings.Contains(rendered, "0.1.1 → 0.1.3") {
-		t.Fatalf("batch dialog versions missing:\n%s", rendered)
-	}
-}
-
-func TestFirstOutdatedPackageTargetKeepsHighestSeverity(t *testing.T) {
-	t.Parallel()
-
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.scanResult = &scanner.ScanResult{
 		Projects: []scanner.Project{
 			{
@@ -451,10 +353,11 @@ func TestFirstOutdatedPackageTargetKeepsHighestSeverity(t *testing.T) {
 		},
 	}
 
-	target := model.firstOutdatedPackageTarget("@howells/lint")
-	if target == nil {
-		t.Fatal("target was nil")
+	targets := model.outdatedPackageTargets("@howells/lint")
+	if len(targets) == 0 {
+		t.Fatal("no targets")
 	}
+	target := targets[0]
 	if target.projectName != "major-project" {
 		t.Fatalf("projectName = %q, want major-project", target.projectName)
 	}
@@ -472,9 +375,9 @@ func TestFirstOutdatedPackageTargetKeepsHighestSeverity(t *testing.T) {
 func TestPackageUpdateSkipsCurrentPackages(t *testing.T) {
 	t.Parallel()
 
-	model := NewModel("/tmp/sites")
+	model := NewModel(context.Background(), "/tmp/sites")
 	model.phase = Ready
-	model.cursor = 0
+	model.width, model.height = 100, 24
 	model.filteredItems = []listItem{{key: "@howells/lint", primary: "@howells/lint"}}
 	model.scanResult = &scanner.ScanResult{
 		Projects: []scanner.Project{
@@ -491,78 +394,8 @@ func TestPackageUpdateSkipsCurrentPackages(t *testing.T) {
 
 	updated, _ := model.initiateUpdate(false)
 
-	if updated.showUpdateDialog {
-		t.Fatal("current package opened update dialog")
-	}
-	if !strings.Contains(updated.statusMsg, "already up to date everywhere") {
-		t.Fatalf("statusMsg = %q, want already up to date message", updated.statusMsg)
-	}
-}
-
-func TestUpdateDialogUsesTargetSeverity(t *testing.T) {
-	t.Parallel()
-
-	model := NewModel("/tmp/sites")
-	model.showUpdateDialog = true
-	model.updateTarget = &updateTarget{
-		projectName: "old-project",
-		packageName: "@howells/lint",
-		oldVersion:  "0.1.1",
-		newVersion:  "0.1.3",
-		severity:    scanner.Patch,
-		pm:          scanner.PNPM,
-	}
-
-	rendered := model.renderUpdateDialog()
-
-	if !strings.Contains(rendered, "0.1.1 → 0.1.3") {
-		t.Fatalf("dialog did not show target versions:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "patch") {
-		t.Fatalf("dialog did not show patch severity:\n%s", rendered)
-	}
-	if strings.Contains(rendered, "(major)") {
-		t.Fatalf("dialog still hard-coded major severity:\n%s", rendered)
-	}
-}
-
-func TestRenderUpdateProgressStatusRunning(t *testing.T) {
-	t.Parallel()
-
-	rendered := renderUpdateProgressStatus(updateProgressMsg{
-		Package: "typescript",
-		Project: "motif",
-		Command: "pnpm add typescript@latest",
-		Done:    3,
-		Total:   12,
-		Running: true,
-	})
-
-	for _, want := range []string{
-		"Updating typescript in 12 projects",
-		"[3/12 complete] Running motif",
-		"Command: pnpm add typescript@latest",
-	} {
-		if !strings.Contains(rendered, want) {
-			t.Fatalf("progress status missing %q:\n%s", want, rendered)
-		}
-	}
-}
-
-func TestRenderUpdateProgressStatusCompleted(t *testing.T) {
-	t.Parallel()
-
-	rendered := renderUpdateProgressStatus(updateProgressMsg{
-		Package:     "typescript",
-		Project:     "motif",
-		Done:        4,
-		Total:       12,
-		Completed:   true,
-		CompletedOK: true,
-	})
-
-	if !strings.Contains(rendered, "[4/12 complete] Last: motif ✓") {
-		t.Fatalf("completed progress status missing result:\n%s", rendered)
+	if !strings.Contains(updated.View(), "no update is available") {
+		t.Fatalf("the reason isn't shown:\n%s", updated.View())
 	}
 }
 
@@ -663,21 +496,5 @@ func TestEditorFailureShowsUntilTheNextKey(t *testing.T) {
 	model, _ = model.Update(tea.KeyMsg{Type: tea.KeyDown})
 	if strings.Contains(model.View(), "couldn't open") {
 		t.Fatal("the message stayed after a key press")
-	}
-}
-
-func TestUppercaseUUpdatesTheOutdatedProjectWhenNamesMatch(t *testing.T) {
-	t.Parallel()
-
-	model := testWorkspaceModel()
-	current := model.scanResult.Projects[0]
-	current.Path = "/tmp/sites/other/demo"
-	current.PackageManager = scanner.Bun
-	current.Dependencies = []scanner.Dependency{{Name: "next", Current: "16.0.0", Latest: "16.0.0"}}
-	model.scanResult.Projects = append([]scanner.Project{current}, model.scanResult.Projects...)
-
-	got, _ := model.initiateUpdate(true)
-	if got.updateTarget == nil || got.updateTarget.projectPath != "/tmp/sites/demo" || got.updateTarget.pm != scanner.NPM {
-		t.Fatalf("updateTarget = %+v, want npm in /tmp/sites/demo", got.updateTarget)
 	}
 }

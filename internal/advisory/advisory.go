@@ -9,6 +9,7 @@ package advisory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,9 @@ import (
 	"sync"
 	"time"
 
+	gocvss30 "github.com/pandatix/go-cvss/30"
+	gocvss31 "github.com/pandatix/go-cvss/31"
+	gocvss40 "github.com/pandatix/go-cvss/40"
 	"golang.org/x/mod/semver"
 
 	"github.com/howells/monogrove/internal/cache"
@@ -30,6 +34,7 @@ const (
 	defaultConcurrency = 20
 	defaultTimeout     = 15 * time.Second
 	defaultCacheTTL    = time.Hour
+	maxResponseBytes   = 32 << 20
 )
 
 // Severity uses GHSA's four levels. OSV states severity in more than one way
@@ -94,7 +99,25 @@ func (a *Advisory) Affects(version string) bool {
 	}
 	installed := normalizeSemver(version)
 	return installed != "" && slices.ContainsFunc(a.AffectedVersions, func(affected string) bool {
-		return normalizeSemver(affected) == installed
+		return semver.Compare(normalizeSemver(affected), installed) == 0
+	})
+}
+
+// Affecting returns the advisories that affect a version, worst first and each
+// one once.
+func Affecting(advisories []Advisory, version string) []Advisory {
+	affecting := []Advisory{}
+	for _, a := range advisories {
+		if a.Affects(version) {
+			affecting = append(affecting, a)
+		}
+	}
+	slices.SortStableFunc(affecting, func(a, b Advisory) int { return cmp.Compare(b.Severity.Rank(), a.Severity.Rank()) })
+	seen := map[string]bool{}
+	return slices.DeleteFunc(affecting, func(a Advisory) bool {
+		repeated := seen[a.ID]
+		seen[a.ID] = true
+		return repeated
 	})
 }
 
@@ -166,19 +189,9 @@ type FetchManyResult struct {
 // Option customizes a Client.
 type Option func(*Client)
 
-// WithHTTPClient overrides the HTTP client (tests use httptest.Server).
-func WithHTTPClient(httpClient *http.Client) Option {
-	return func(c *Client) { c.httpClient = httpClient }
-}
-
 // WithBaseURL overrides the OSV.dev base URL.
 func WithBaseURL(baseURL string) Option {
 	return func(c *Client) { c.baseURL = baseURL }
-}
-
-// WithCache overrides the advisory cache store.
-func WithCache(store *cache.AdvisoryStore) Option {
-	return func(c *Client) { c.cache = store }
 }
 
 // WithoutCache disables advisory caching entirely.
@@ -191,7 +204,7 @@ func WithoutCache() Option {
 type Client struct {
 	httpClient  *http.Client
 	baseURL     string
-	cache       *cache.AdvisoryStore
+	cache       *cache.Store[cache.Advisories]
 	concurrency int
 }
 
@@ -202,7 +215,7 @@ func New(opts ...Option) *Client {
 		baseURL:     defaultBaseURL,
 		concurrency: defaultConcurrency,
 	}
-	if store, err := cache.NewDefaultAdvisory(defaultCacheTTL); err == nil {
+	if store, err := cache.Open[cache.Advisories]("advisory-cache.json", defaultCacheTTL); err == nil {
 		c.cache = store
 	}
 	for _, opt := range opts {
@@ -223,7 +236,7 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 		mu     sync.Mutex
 		wg     sync.WaitGroup
 		jobs   = make(chan string)
-		fresh  []cache.AdvisoryEntry
+		fresh  = map[string]cache.Advisories{}
 		result = &FetchManyResult{
 			Advisories: make(map[string][]Advisory, len(packageNames)),
 			Errors:     make(map[string]error),
@@ -246,38 +259,27 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 		go func() {
 			defer wg.Done()
 			for name := range jobs {
-				checkedAt := time.Now().UTC()
-				if c.cache != nil && !cache.Forced(ctx) {
-					if e, ok := c.cache.Get(name); ok {
-						checkedAt = e.FetchedAt
-					}
+				advisories, checkedAt, cached := c.cached(ctx, name)
+				var err error
+				if !cached {
+					checkedAt = time.Now().UTC()
+					advisories, err = c.fetchOne(ctx, name)
 				}
-				advisories, err := c.fetchOneCached(ctx, name, false)
 				mu.Lock()
 				if err != nil {
 					result.Errors[name] = err
-					if c.cache != nil {
-						if e, ok := c.cache.GetAny(name); ok {
-							var previous []Advisory
-							if json.Unmarshal(e.Advisories, &previous) == nil {
-								result.Advisories[name] = previous
-								result.CheckedAt[name] = e.FetchedAt
-							}
-						}
+					// What was known before is better than nothing.
+					if previous, at, ok := c.known(name); ok {
+						result.Advisories[name] = previous
+						result.CheckedAt[name] = at
 					}
 				} else {
-					// Always set: an empty slice means OSV knows of nothing.
-					if advisories == nil {
-						advisories = []Advisory{}
-					}
 					result.Advisories[name] = advisories
 					result.CheckedAt[name] = checkedAt
+				}
+				if err == nil && !cached {
 					if encoded, err := json.Marshal(advisories); err == nil {
-						fresh = append(fresh, cache.AdvisoryEntry{
-							Name:       name,
-							Advisories: encoded,
-							FetchedAt:  checkedAt,
-						})
+						fresh[name] = cache.Advisories{Advisories: encoded, FetchedAt: checkedAt}
 					}
 				}
 				done++
@@ -301,80 +303,104 @@ func (c *Client) FetchMany(ctx context.Context, packageNames []string, progressF
 	close(jobs)
 	wg.Wait()
 	if c.cache != nil {
-		_ = c.cache.SetMany(fresh)
+		// The lookups worked, so not being able to keep them is no failure.
+		_ = c.cache.Set(fresh)
 	}
 	return result, nil
 }
 
-// fetchOne queries OSV.dev for a single package's advisories.
-func (c *Client) fetchOne(ctx context.Context, packageName string) ([]Advisory, error) {
-	return c.fetchOneCached(ctx, packageName, true)
+// cached returns a package's advisories when they were looked up recently.
+func (c *Client) cached(ctx context.Context, name string) ([]Advisory, time.Time, bool) {
+	advisories, checkedAt, ok := c.known(name)
+	if !ok || cache.Forced(ctx) {
+		return nil, time.Time{}, false
+	}
+	_, inDate := c.cache.Get(name)
+	return advisories, checkedAt, inDate
 }
 
-func (c *Client) fetchOneCached(ctx context.Context, packageName string, writeCache bool) ([]Advisory, error) {
-	if c.cache != nil && !cache.Forced(ctx) {
-		if entry, ok := c.cache.Get(packageName); ok {
-			var advisories []Advisory
-			if len(entry.Advisories) == 0 {
-				return []Advisory{}, nil
-			}
-			if err := json.Unmarshal(entry.Advisories, &advisories); err == nil {
-				return advisories, nil
-			}
-			// The cached entry couldn't be parsed, so fetch it again.
-		}
+// known returns the last advisories found for a package, however old.
+func (c *Client) known(name string) ([]Advisory, time.Time, bool) {
+	if c.cache == nil {
+		return nil, time.Time{}, false
 	}
+	entry, ok := c.cache.GetAny(name)
+	advisories := []Advisory{}
+	if !ok || json.Unmarshal(entry.Advisories, &advisories) != nil {
+		return nil, time.Time{}, false
+	}
+	return advisories, entry.FetchedAt, true
+}
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"package": map[string]string{
-			"ecosystem": "npm",
-			"name":      packageName,
-		},
-	})
-	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/v1/query", bytes.NewReader(body))
+// fetchOne asks OSV.dev for a package's advisories, a page at a time.
+func (c *Client) fetchOne(ctx context.Context, packageName string) ([]Advisory, error) {
+	advisories := []Advisory{}
+	query := osvQuery{Package: osvPackage{Ecosystem: "npm", Name: packageName}}
+	seen := map[string]bool{}
+	for {
+		page, err := c.query(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		advisories = append(advisories, page.toAdvisories(packageName)...)
+		if page.NextPageToken == "" {
+			return advisories, nil
+		}
+		if seen[page.NextPageToken] {
+			return nil, fmt.Errorf("OSV repeated a page for %s", packageName)
+		}
+		seen[page.NextPageToken] = true
+		query.PageToken = page.NextPageToken
+	}
+}
+
+func (c *Client) query(ctx context.Context, query osvQuery) (*osvQueryResponse, error) {
+	name := query.Package.Name
+	body, err := json.Marshal(query)
 	if err != nil {
-		return nil, fmt.Errorf("creating request for %s: %w", packageName, err)
+		return nil, fmt.Errorf("creating request for %s: %w", name, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/query", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("creating request for %s: %w", name, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("querying OSV for %s: %w", packageName, err)
+		return nil, fmt.Errorf("querying OSV for %s: %w", name, err)
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("OSV returned status %d for %s", resp.StatusCode, packageName)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("OSV returned status %d for %s", resp.StatusCode, name)
 	}
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading OSV response for %s: %w", packageName, err)
+		return nil, fmt.Errorf("reading OSV response for %s: %w", name, err)
 	}
-
-	var osv osvQueryResponse
-	if err := json.Unmarshal(data, &osv); err != nil {
-		return nil, fmt.Errorf("parsing OSV response for %s: %w", packageName, err)
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf("OSV returned an oversized response for %s", name)
 	}
-
-	advisories := osv.toAdvisories(packageName)
-
-	if writeCache && c.cache != nil {
-		if encoded, err := json.Marshal(advisories); err == nil {
-			_ = c.cache.Set(cache.AdvisoryEntry{
-				Name:       packageName,
-				Advisories: encoded,
-				FetchedAt:  time.Now(),
-			})
-		}
+	var page *osvQueryResponse
+	if err := json.Unmarshal(data, &page); err != nil {
+		return nil, fmt.Errorf("parsing OSV response for %s: %w", name, err)
 	}
-	return advisories, nil
+	if page == nil {
+		return nil, fmt.Errorf("OSV returned an empty response for %s", name)
+	}
+	return page, nil
 }
 
 // The parts of OSV's response used here.
 
+type osvQuery struct {
+	Package   osvPackage `json:"package"`
+	PageToken string     `json:"page_token,omitempty"`
+}
+
 type osvQueryResponse struct {
-	Vulns []osvVulnerability `json:"vulns"`
+	Vulns         []osvVulnerability `json:"vulns"`
+	NextPageToken string             `json:"next_page_token"`
 }
 
 type osvVulnerability struct {
@@ -392,6 +418,7 @@ type osvAffected struct {
 	Ranges           []osvRange             `json:"ranges"`
 	Versions         []string               `json:"versions"`
 	DatabaseSpecific map[string]interface{} `json:"database_specific"`
+	Severity         []osvSeverityScore     `json:"severity"`
 }
 
 type osvPackage struct {
@@ -408,6 +435,7 @@ type osvEvent struct {
 	Introduced   string `json:"introduced,omitempty"`
 	Fixed        string `json:"fixed,omitempty"`
 	LastAffected string `json:"last_affected,omitempty"`
+	Limit        string `json:"limit,omitempty"`
 }
 
 type osvReference struct {
@@ -422,150 +450,176 @@ type osvSeverityScore struct {
 
 // toAdvisories converts OSV's response to our internal Advisory slice,
 // keeping only entries that match the queried package and say which versions
-// they affect.
+// they affect. Versions with different ratings become separate advisories.
 func (r *osvQueryResponse) toAdvisories(packageName string) []Advisory {
-	if len(r.Vulns) == 0 {
-		return []Advisory{}
-	}
 	out := make([]Advisory, 0, len(r.Vulns))
 	for _, v := range r.Vulns {
 		if v.Withdrawn != "" {
 			continue
 		}
-		ranges, versions, fixed := extractAffected(v.Affected, packageName)
-		if len(ranges) == 0 && len(versions) == 0 {
-			continue
+		byRating := map[Severity][]osvAffected{}
+		for _, affected := range v.Affected {
+			// Some advisories cover several packages (e.g. lodash variants).
+			name := affected.Package.Name
+			if affected.Package.Ecosystem != "npm" || name != "" && !strings.EqualFold(name, packageName) {
+				continue
+			}
+			rating := v.severityOf(affected)
+			byRating[rating] = append(byRating[rating], affected)
 		}
-		out = append(out, Advisory{
-			ID:               v.ID,
-			Summary:          firstNonEmpty(v.Summary, v.ID),
-			Severity:         extractSeverity(v),
-			URL:              preferredURL(v),
-			AffectedRanges:   ranges,
-			AffectedVersions: versions,
-			FixedIn:          fixed,
-		})
+		for _, rating := range []Severity{SeverityCritical, SeverityHigh, SeverityModerate, SeverityLow, SeverityUnknown} {
+			ranges, versions, fixed := extractAffected(byRating[rating])
+			if len(ranges) == 0 && len(versions) == 0 {
+				continue
+			}
+			out = append(out, Advisory{
+				ID:               v.ID,
+				Summary:          cmp.Or(v.Summary, v.ID),
+				Severity:         rating,
+				URL:              preferredURL(v),
+				AffectedRanges:   ranges,
+				AffectedVersions: versions,
+				FixedIn:          fixed,
+			})
+		}
 	}
 	return out
 }
 
-func extractAffected(affected []osvAffected, packageName string) (ranges []VersionRange, versions, fixed []string) {
+func extractAffected(affected []osvAffected) (ranges []VersionRange, versions, fixed []string) {
 	for _, aff := range affected {
-		// Some entries cover several packages (e.g. lodash variants). Keep the
-		// one that was queried.
-		if aff.Package.Ecosystem != "npm" {
-			continue
-		}
-		if aff.Package.Name != "" && !strings.EqualFold(aff.Package.Name, packageName) {
-			continue
-		}
 		versions = append(versions, aff.Versions...)
 		for _, rng := range aff.Ranges {
 			if rng.Type != "SEMVER" && rng.Type != "ECOSYSTEM" {
 				continue
 			}
-			// Walk events: each (introduced, fixed) pair becomes one VersionRange.
-			var current VersionRange
-			open := false
-			for _, e := range rng.Events {
-				if e.Introduced != "" {
-					if open {
-						ranges = append(ranges, current)
-					}
-					current = VersionRange{Introduced: e.Introduced}
-					open = true
-				}
-				if e.Fixed != "" {
-					current.Fixed = e.Fixed
-					ranges = append(ranges, current)
-					fixed = append(fixed, strings.TrimPrefix(e.Fixed, "v"))
-					open = false
-				}
-				if e.LastAffected != "" {
-					if !open {
-						current = VersionRange{}
-					}
-					current.LastAffected = e.LastAffected
-					ranges = append(ranges, current)
-					open = false
-				}
-			}
-			if open {
-				ranges = append(ranges, current)
-			}
+			found, fixes := affectedRanges(rng.Events)
+			ranges = append(ranges, found...)
+			fixed = append(fixed, fixes...)
 		}
 	}
 	return ranges, versions, fixed
 }
 
-func extractSeverity(v osvVulnerability) Severity {
+// affectedRanges turns a list of events into the ranges between them. OSV
+// doesn't promise any order, so they are sorted by version first.
+func affectedRanges(events []osvEvent) (ranges []VersionRange, fixed []string) {
+	at := func(e osvEvent) string {
+		if e.Introduced == "0" {
+			return "" // before every version, prereleases of 0.0.0 included
+		}
+		return normalizeSemver(cmp.Or(e.Introduced, e.Fixed, e.LastAffected, e.Limit))
+	}
+	events = slices.DeleteFunc(slices.Clone(events), func(e osvEvent) bool { return e.Limit == "*" })
+	slices.SortStableFunc(events, func(a, b osvEvent) int {
+		if order := semver.Compare(at(a), at(b)); order != 0 {
+			return order
+		}
+		// One range can end where the next begins, but a range can't end before
+		// it has begun.
+		return cmp.Compare(eventOrder(a), eventOrder(b))
+	})
+	var open *VersionRange
+	for _, e := range events {
+		if normalizeSemver(e.Fixed) != "" {
+			fixed = append(fixed, strings.TrimPrefix(e.Fixed, "v"))
+		}
+		switch {
+		case e.Introduced != "" && open == nil:
+			open = &VersionRange{Introduced: e.Introduced}
+		case e.Introduced == "" && open != nil:
+			// A limit ends a range without being a fix.
+			open.Fixed, open.LastAffected = cmp.Or(e.Fixed, e.Limit), e.LastAffected
+			ranges = append(ranges, *open)
+			open = nil
+		}
+	}
+	if open != nil {
+		ranges = append(ranges, *open)
+	}
+	return ranges, fixed
+}
+
+func eventOrder(e osvEvent) int {
+	switch {
+	case e.Fixed != "" || e.Limit != "":
+		return 0
+	case e.Introduced != "":
+		return 1
+	default:
+		return 2 // the last affected version is still affected
+	}
+}
+
+// severityOf rates an advisory for one of the entries in its Affected.
+func (v osvVulnerability) severityOf(affected osvAffected) Severity {
 	// Malware reports carry no severity. Nothing is worse than running one.
 	if strings.HasPrefix(v.ID, "MAL-") {
 		return SeverityCritical
 	}
-	// 1) database_specific.severity, the most reliable for GHSA-derived advisories
-	if v.DatabaseSpecific != nil {
-		if raw, ok := v.DatabaseSpecific["severity"]; ok {
-			if s, ok := raw.(string); ok {
-				switch strings.ToUpper(s) {
-				case "CRITICAL":
-					return SeverityCritical
-				case "HIGH":
-					return SeverityHigh
-				case "MODERATE", "MEDIUM":
-					return SeverityModerate
-				case "LOW":
-					return SeverityLow
-				}
-			}
+	// The entry's own rating says more than the whole advisory's.
+	if rating := statedSeverity(affected.DatabaseSpecific, affected.Severity); rating != SeverityUnknown {
+		return rating
+	}
+	return statedSeverity(v.DatabaseSpecific, v.Severity)
+}
+
+// statedSeverity prefers the database's rating to one worked out from scores.
+func statedSeverity(database map[string]any, scores []osvSeverityScore) Severity {
+	if rating := ratingOf(database["severity"]); rating != SeverityUnknown {
+		return rating
+	}
+	worst := SeverityUnknown
+	for _, score := range scores {
+		if rating := cvssRating(score.Score); rating.Rank() > worst.Rank() {
+			worst = rating
 		}
 	}
-	// 2) Some affected entries put severity on the per-affected database_specific
-	for _, aff := range v.Affected {
-		if raw, ok := aff.DatabaseSpecific["severity"]; ok {
-			if s, ok := raw.(string); ok {
-				switch strings.ToUpper(s) {
-				case "CRITICAL":
-					return SeverityCritical
-				case "HIGH":
-					return SeverityHigh
-				case "MODERATE", "MEDIUM":
-					return SeverityModerate
-				case "LOW":
-					return SeverityLow
-				}
-			}
-		}
-	}
-	// 3) Fall back to the CVSS score
-	for _, s := range v.Severity {
-		if strings.HasPrefix(s.Type, "CVSS_V3") {
-			return cvssBucket(s.Score)
-		}
+	return worst
+}
+
+func ratingOf(value any) Severity {
+	text, _ := value.(string)
+	switch rating := Severity(strings.ToUpper(text)); rating {
+	case SeverityLow, SeverityModerate, SeverityHigh, SeverityCritical:
+		return rating
+	case "MEDIUM": // CVSS's word for it
+		return SeverityModerate
 	}
 	return SeverityUnknown
 }
 
-// cvssBucket converts a numeric CVSS score such as "9.8" to a severity. Some
-// entries only have a vector ("CVSS:3.1/AV:N/AC:L/..."). Scoring one needs the
-// full CVSS formula, so those return Unknown.
-func cvssBucket(scoreOrVector string) Severity {
-	score := strings.TrimSpace(scoreOrVector)
-	if strings.HasPrefix(score, "CVSS:") {
-		return SeverityUnknown
-	}
-	var f float64
-	if _, err := fmt.Sscanf(score, "%f", &f); err != nil {
-		return SeverityUnknown
+// cvssRating works out the rating of a CVSS vector, such as "CVSS:3.1/AV:N/...".
+func cvssRating(vector string) Severity {
+	var score float64
+	switch {
+	case strings.HasPrefix(vector, "CVSS:4.0/"):
+		cvss, err := gocvss40.ParseVector(vector)
+		if err != nil {
+			return SeverityUnknown
+		}
+		score = cvss.Score()
+	case strings.HasPrefix(vector, "CVSS:3.1/"):
+		cvss, err := gocvss31.ParseVector(vector)
+		if err != nil {
+			return SeverityUnknown
+		}
+		score = cvss.BaseScore()
+	case strings.HasPrefix(vector, "CVSS:3.0/"):
+		cvss, err := gocvss30.ParseVector(vector)
+		if err != nil {
+			return SeverityUnknown
+		}
+		score = cvss.BaseScore()
 	}
 	switch {
-	case f >= 9.0:
+	case score >= 9:
 		return SeverityCritical
-	case f >= 7.0:
+	case score >= 7:
 		return SeverityHigh
-	case f >= 4.0:
+	case score >= 4:
 		return SeverityModerate
-	case f > 0:
+	case score > 0:
 		return SeverityLow
 	}
 	return SeverityUnknown
@@ -598,13 +652,4 @@ func isSafeReferenceURL(raw string) bool {
 		return false
 	}
 	return parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

@@ -94,7 +94,7 @@ func securityTargets(result *groveapp.LoadResult, name, version string, projects
 				}
 				return nil, fmt.Errorf("investigate %s in %s: %s", name, p.Name, reason)
 			}
-			command, err := updater.BuildUpdateCommandForDependencySpec(p.PackageManager, d.Kind, d.Name, d.RegistryName, chosen)
+			command, err := updater.BuildUpdateCommand(p.PackageManager, d.Kind, d.Name, d.RegistryName, chosen)
 			if err != nil {
 				return nil, err
 			}

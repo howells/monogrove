@@ -32,7 +32,7 @@ func TestServerEOFCancelsAndReapsPackageManagerProcessTree(t *testing.T) {
 	started := make(chan struct{})
 	handler := handlerFunc(func(ctx context.Context, _ Request, _ EventEmitter) (any, error) {
 		close(started)
-		result := updater.RunUpdate(ctx, dir, updater.Command{Name: manager})
+		result := updater.RunUpdate(ctx, dir, updater.Command{Name: manager}, nil)
 		if result.Success {
 			return map[string]bool{"success": true}, nil
 		}

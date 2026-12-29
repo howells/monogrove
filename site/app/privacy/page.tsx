@@ -85,9 +85,9 @@ const Disclosures = () => (
     <Section label="Security advisories">
       <Body>
         Advisories come from OSV.dev, which is asked by package name. Monogrove
-        only asks about packages from <code>registry.npmjs.org</code>. If you’re
-        signed in there, it leaves out names that start with a scope, like{" "}
-        <code>@acme/ui</code>, because those can be private.
+        only asks about packages from <code>registry.npmjs.org</code>. If you or
+        one of your projects is signed in there, it leaves out names that start
+        with a scope, like <code>@acme/ui</code>, because those can be private.
       </Body>
       <Body>
         The names of private packages, and of anything from another registry,

@@ -1,9 +1,9 @@
-// Package cache stores npm registry lookups between Monogrove runs.
+// Package cache keeps what Monogrove looked up between runs, one JSON file per
+// kind of lookup.
 package cache
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,134 +11,96 @@ import (
 	"time"
 )
 
-// Entry is the cacheable subset of npm package metadata.
-type Entry struct {
-	Name          string         `json:"name"`
+// Package is the part of a package's npm metadata that Monogrove uses.
+type Package struct {
 	LatestVersion string         `json:"latestVersion"`
 	Versions      []string       `json:"versions,omitempty"`
 	MajorTips     map[int]string `json:"majorTips,omitempty"` // Major → latest stable patch
 	FetchedAt     time.Time      `json:"fetchedAt"`
 }
 
-// Store is a small JSON-backed TTL cache.
-type Store struct {
+// Fetched is when the metadata was looked up.
+func (p Package) Fetched() time.Time { return p.FetchedAt }
+
+// Advisories is what the advisory service said about one package. The advisory
+// package encodes and decodes the JSON, so this one doesn't import its types.
+type Advisories struct {
+	Advisories json.RawMessage `json:"advisories"`
+	FetchedAt  time.Time       `json:"fetchedAt"`
+}
+
+// Fetched is when the advisories were looked up.
+func (a Advisories) Fetched() time.Time { return a.FetchedAt }
+
+// Entry is anything a Store can hold.
+type Entry interface{ Fetched() time.Time }
+
+// Store is a JSON file of entries that go out of date after ttl. The app and the
+// command line can use the same file at once.
+type Store[E Entry] struct {
 	path    string
 	ttl     time.Duration
 	mu      sync.Mutex
-	loaded  bool
-	entries map[string]Entry
+	entries map[string]E // nil until the file is read
 }
 
-// New creates a cache store at path. Entries older than ttl are ignored.
-func New(path string, ttl time.Duration) *Store {
-	return &Store{
-		path:    path,
-		ttl:     ttl,
-		entries: make(map[string]Entry),
-	}
+// New creates a store at path.
+func New[E Entry](path string, ttl time.Duration) *Store[E] {
+	return &Store[E]{path: path, ttl: ttl}
 }
 
-// NewDefault creates Monogrove's default registry cache.
-func NewDefault(ttl time.Duration) (*Store, error) {
+// Open creates a store in Monogrove's folder in the user's cache directory.
+func Open[E Entry](name string, ttl time.Duration) (*Store[E], error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
-		return nil, fmt.Errorf("finding user cache dir: %w", err)
+		return nil, fmt.Errorf("finding the cache folder: %w", err)
 	}
-	return New(filepath.Join(dir, "monogrove", "registry-cache.json"), ttl), nil
+	return New[E](filepath.Join(dir, "monogrove", name), ttl), nil
 }
 
-// Get returns a fresh cache entry.
-func (s *Store) Get(name string) (Entry, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.loadLocked(); err != nil {
-		return Entry{}, false
-	}
-
-	entry, ok := s.entries[name]
-	if !ok || time.Since(entry.FetchedAt) > s.ttl {
-		return Entry{}, false
+// Get returns an entry that is still in date.
+func (s *Store[E]) Get(key string) (E, bool) {
+	entry, ok := s.GetAny(key)
+	if !ok || time.Since(entry.Fetched()) > s.ttl {
+		var none E
+		return none, false
 	}
 	return entry, true
 }
 
-// Set stores or replaces an entry.
-func (s *Store) Set(entry Entry) error {
+// GetAny returns an entry whatever its age, for use after a failed refresh.
+func (s *Store[E]) GetAny(key string) (E, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if err := s.loadLocked(); err != nil {
-		return err
+	if s.entries == nil {
+		s.entries = map[string]E{}
+		// A cache that can't be read is an empty one: everything in it can be
+		// looked up again.
+		if data, err := os.ReadFile(s.path); err == nil && (json.Unmarshal(data, &s.entries) != nil || s.entries == nil) {
+			s.entries = map[string]E{}
+		}
 	}
-	s.entries[entry.Name] = entry
-	return s.saveLocked()
+	entry, ok := s.entries[key]
+	return entry, ok
 }
 
-// SetMany stores entries and writes the cache file once.
-func (s *Store) SetMany(entries []Entry) error {
+// Set stores entries, keeping what other processes have added to the file.
+func (s *Store[E]) Set(entries map[string]E) error {
 	if len(entries) == 0 {
 		return nil
 	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if err := s.loadLocked(); err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		s.entries[entry.Name] = entry
-	}
-	return s.saveLocked()
-}
-
-func (s *Store) loadLocked() error {
-	if s.loaded {
-		return nil
-	}
-	s.loaded = true
-
-	data, err := os.ReadFile(s.path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("reading cache: %w", err)
-	}
-	if len(data) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, &s.entries); err != nil {
-		return fmt.Errorf("parsing cache: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return fmt.Errorf("creating cache dir: %w", err)
-	}
-	data, err := json.MarshalIndent(s.entries, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encoding cache: %w", err)
-	}
-	if err := AtomicMerge(s.path, data); err != nil {
+	if err := merge(s.path, entries); err != nil {
 		return fmt.Errorf("writing cache: %w", err)
 	}
+	s.entries = nil
 	return nil
 }
 
-// GetAny returns an entry even when it has expired, for use after a failed refresh.
-func (s *Store) GetAny(name string) (Entry, bool) {
+// Reload forgets what was read, to pick up entries other processes have added.
+func (s *Store[E]) Reload() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loaded = false
-	if err := s.loadLocked(); err != nil {
-		return Entry{}, false
-	}
-	e, ok := s.entries[name]
-	return e, ok
+	s.entries = nil
 }
-
-func (s *Store) Reload() { s.mu.Lock(); s.loaded = false; s.mu.Unlock() }

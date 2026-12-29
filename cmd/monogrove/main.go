@@ -3,31 +3,25 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
+	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/howells/monogrove/internal/advisory"
-	"github.com/howells/monogrove/internal/analyzer"
-	groveapp "github.com/howells/monogrove/internal/app"
 	"github.com/howells/monogrove/internal/config"
-	"github.com/howells/monogrove/internal/desktop"
 	"github.com/howells/monogrove/internal/desktophost"
 	"github.com/howells/monogrove/internal/desktopprotocol"
 	"github.com/howells/monogrove/internal/envpath"
-	"github.com/howells/monogrove/internal/registry"
-	"github.com/howells/monogrove/internal/scanner"
 	"github.com/howells/monogrove/internal/tui"
 	"github.com/howells/monogrove/internal/tui/firstrun"
-	"github.com/howells/monogrove/internal/updater"
 )
 
 // version is set at build time:
@@ -35,80 +29,136 @@ import (
 //	go build -ldflags "-X main.version=1.0.0"
 var version = "dev"
 
-func exitOnArgError(err error, opts outputOptions) {
-	if err != nil {
-		exitWithError(err.Error(), opts)
-	}
+// folderCommands are the commands that work on a projects folder. The others
+// are in main, because they must also work before a folder is chosen.
+var folderCommands = map[string]func(rootDir string, args []string){
+	"scan":                runScan,
+	"outdated":            runOutdated,
+	"check":               runCheck,
+	"internal":            runInternal,
+	"review":              runReview,
+	"investigate":         runInvestigate,
+	"defer":               runDefer,
+	"advisory-permission": runAdvisoryPermission,
+	"update":              runUpdateCommand,
 }
 
-func exitWithError(message string, opts outputOptions) {
-	if opts.json || opts.ndjson {
-		writeErrorJSON(os.Stderr, "invalid_request", message)
-	} else {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", message)
+func main() {
+	args := os.Args[1:]
+	if isDesktopServeInvocation(args) {
+		// If the Mac app dies, writing to it must fail rather than kill the helper,
+		// which still has to stop any package manager it started.
+		signal.Ignore(syscall.SIGPIPE)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		if err := runDesktopServe(ctx, os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "desktop helper stopped")
+			os.Exit(1)
+		}
+		return
 	}
-	os.Exit(1)
+
+	// Remove --root first so the commands don't have to know about it.
+	rootFlag, args, err := takeRoot(args)
+	exitOnUsageError(err, errorOptions(args))
+
+	if len(args) == 0 {
+		runTUI(chooseRoot(rootFlag, args))
+		return
+	}
+	command, args := args[0], args[1:]
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		command = "help"
+	}
+	switch command {
+	case "version", "--version", "-v":
+		fmt.Printf("Monogrove %s\n", version)
+		return
+	case "help", "--help", "-h":
+		runHelp(args)
+		return
+	case "schema":
+		runSchema(args)
+		return
+	case "config":
+		err := runConfig(os.Stdout, args)
+		if errors.Is(err, errConfigUsage) {
+			exitWithUsage(err.Error(), errorOptions(args))
+		}
+		exitOnError(err, errorOptions(args))
+		return
+	}
+
+	run, ok := folderCommands[command]
+	if !ok {
+		exitWithUsage(fmt.Sprintf("unknown command %q; run monogrove help to list them", command), errorOptions(args))
+	}
+	run(chooseRoot(rootFlag, args), args)
 }
 
-// resolveRootDir removes a `--root <path>` or `--root=<path>` flag from args and
-// returns the projects folder with the remaining args. The folder comes from the
-// first of these that has a value:
-//
-//  1. `--root`
-//  2. the `MONOGROVE_ROOT` environment variable
-//  3. the saved setting in `~/.config/monogrove/config.json`
-//
-// A leading `~` is expanded and the path is made absolute. An empty rootDir
-// means none was set, so the caller must run first-run setup.
-func resolveRootDir(args []string) (string, []string, error) {
-	raw := ""
+// chooseRoot returns the projects folder, and asks for one if none is set.
+// Nobody can answer when output is JSON or piped, so those cases get an error.
+func chooseRoot(flag string, args []string) string {
+	opts := errorOptions(args)
+	root, err := findRoot(flag)
+	exitOnError(err, opts)
+	if root != "" {
+		return root
+	}
+	if opts.json || !isTerminal(os.Stdin) {
+		exitWithUsage("Monogrove has no projects folder set. Run `monogrove` in a terminal to choose one, or set MONOGROVE_ROOT.", opts)
+	}
+	picked, err := firstrun.Run()
+	exitOnError(err, opts)
+	return picked
+}
 
+// takeRoot removes `--root <path>` or `--root=<path>` from args and returns the
+// path, which is empty if the flag isn't there.
+func takeRoot(args []string) (string, []string, error) {
+	root := ""
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--root":
-			if i+1 >= len(args) {
-				return "", nil, fmt.Errorf("--root requires a path argument")
+		value, joined := strings.CutPrefix(args[i], "--root=")
+		if !joined {
+			if args[i] != "--root" {
+				rest = append(rest, args[i])
+				continue
 			}
-			raw = args[i+1]
+			var err error
+			if value, err = flagValue(args[i:]); err != nil {
+				return "", args, err
+			}
 			i++
-		case strings.HasPrefix(a, "--root="):
-			raw = strings.TrimPrefix(a, "--root=")
-		default:
-			rest = append(rest, a)
 		}
+		if value == "" {
+			return "", args, errors.New("--root requires a folder")
+		}
+		root = value
 	}
+	return root, rest, nil
+}
 
-	if raw == "" {
-		raw = os.Getenv("MONOGROVE_ROOT")
-	}
-
-	if raw == "" {
+// findRoot returns the absolute path of the projects folder. It comes from
+// --root, then MONOGROVE_ROOT, then the saved setting, and is empty if none of
+// them is set.
+func findRoot(flag string) (string, error) {
+	root := cmp.Or(flag, os.Getenv("MONOGROVE_ROOT"))
+	if root == "" {
 		cfg, err := config.Load()
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		if cfg != nil {
-			raw = cfg.RootPath
+		if cfg == nil || cfg.RootPath == "" {
+			return "", nil
 		}
+		root = cfg.RootPath
 	}
-
-	if raw == "" {
-		// No source had a value. Caller decides whether to prompt.
-		return "", rest, nil
-	}
-
-	expanded, err := expandHome(raw)
+	expanded, err := expandHome(root)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-
-	abs, err := filepath.Abs(expanded)
-	if err != nil {
-		return "", nil, fmt.Errorf("resolving root path %q: %w", raw, err)
-	}
-	return abs, rest, nil
+	return filepath.Abs(expanded)
 }
 
 // expandHome replaces a leading `~` or `~/` with the user's home directory.
@@ -128,173 +178,6 @@ func expandHome(p string) (string, error) {
 		return home, nil
 	}
 	return filepath.Join(home, p[2:]), nil
-}
-
-func main() {
-	args := os.Args[1:]
-	if isDesktopServeInvocation(args) {
-		if err := runDesktopServe(context.Background(), os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "desktop helper stopped")
-			os.Exit(1)
-		}
-		return
-	}
-
-	// Remove --root first so subcommands don't have to know about it.
-	rootDir, args, err := resolveRootDir(args)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	// `monogrove config` works before a projects folder is set, so a script
-	// can set one ahead of first-run setup.
-	if len(args) > 0 && args[0] == "config" {
-		runConfigCommand(args[1:])
-		return
-	}
-
-	// `monogrove version|help` likewise don't need a root.
-	if len(args) > 0 {
-		switch args[0] {
-		case "version", "--version", "-v":
-			fmt.Printf("Monogrove %s\n", version)
-			return
-		case "help", "--help", "-h":
-			opts, _, _ := parseOutputOptions(args[1:])
-			if opts.json || opts.ndjson {
-				if err := writeJSON(os.Stdout, schemaResponse(), opts); err != nil {
-					exitWithError(fmt.Sprintf("encoding help: %v", err), opts)
-				}
-				return
-			}
-			printHelp()
-			return
-		case "schema":
-			opts, _, _ := parseOutputOptions(args[1:])
-			opts = withNonTTYJSON(opts)
-			if err := writeJSON(os.Stdout, schemaResponse(), opts); err != nil {
-				exitWithError(fmt.Sprintf("encoding schema: %v", err), opts)
-			}
-			return
-		}
-	}
-
-	// Nobody can answer the setup screen when output is JSON or piped, so those
-	// cases get an error.
-	if rootDir == "" {
-		opts, _, _ := parseOutputOptions(args)
-		if opts.json || opts.ndjson || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
-			exitWithError("Monogrove has no projects folder set. Run `monogrove` in a terminal to choose one, or set MONOGROVE_ROOT.", opts)
-		}
-		picked, err := firstrun.Run()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		rootDir = picked
-	}
-
-	// No arguments: run the terminal app.
-	if len(args) == 0 {
-		runTUI(rootDir)
-		return
-	}
-
-	// Handle subcommands
-	switch args[0] {
-	case "review", "investigate", "defer":
-		runReviewCommand(rootDir, args)
-	case "advisory-permission":
-		confirmed := false
-		permissionArgs := []string{}
-		for _, arg := range args[1:] {
-			if arg == "--yes" {
-				confirmed = true
-			} else {
-				permissionArgs = append(permissionArgs, arg)
-			}
-		}
-		opts, rest, err := parseOutputOptions(permissionArgs)
-		opts = withNonTTYJSON(opts)
-		exitOnArgError(err, opts)
-		if !confirmed {
-			exitWithError("advisory-permission requires --yes to save this change", opts)
-		}
-		if len(rest) != 2 || (rest[1] != "allow" && rest[1] != "revoke") {
-			exitWithError("Usage: monogrove advisory-permission <package> allow|revoke --yes [--json]. Allowing sends this package name to OSV.dev.", opts)
-		}
-		err = desktop.NewService(rootDir).SetAdvisoryPermission(rest[0], rest[1] == "allow")
-		exitOnArgError(err, opts)
-		if opts.json {
-			writeJSON(os.Stdout, map[string]any{"package": rest[0], "allowed": rest[1] == "allow"}, opts)
-		} else {
-			fmt.Println("Advisory permission saved.")
-		}
-	case "scan":
-		opts, rest, err := parseOutputOptions(args[1:])
-		opts = withNonTTYJSON(opts)
-		exitOnArgError(err, opts)
-		if len(rest) > 0 {
-			exitWithError(fmt.Sprintf("unknown scan option %q", rest[0]), opts)
-		}
-		runScan(rootDir, opts)
-	case "outdated":
-		opts, rest, err := parseOutputOptions(args[1:])
-		opts = withNonTTYJSON(opts)
-		exitOnArgError(err, opts)
-		if len(rest) > 0 {
-			exitWithError(fmt.Sprintf("unknown outdated option %q", rest[0]), opts)
-		}
-		runOutdated(rootDir, opts)
-	case "check":
-		opts, rest, err := parseOutputOptions(args[1:])
-		opts = withNonTTYJSON(opts)
-		exitOnArgError(err, opts)
-		if len(rest) < 1 {
-			exitWithError("Usage: monogrove check <project-name>", opts)
-		}
-		if len(rest) > 1 {
-			exitWithError(fmt.Sprintf("unknown check option %q", rest[1]), opts)
-		}
-		runCheck(rootDir, rest[0], opts)
-	case "update":
-		updateArgs := args[1:]
-		packageName := ""
-		if len(updateArgs) > 0 && !strings.HasPrefix(updateArgs[0], "--") {
-			packageName = updateArgs[0]
-			updateArgs = updateArgs[1:]
-		}
-		if len(updateArgs) == 0 && packageName == "" {
-			fmt.Fprintln(os.Stderr, "Usage: monogrove update <package> --projects a,b|--all --dry-run, then the same with --yes --plan <id> instead of --dry-run")
-			os.Exit(1)
-		}
-		opts, err := parseUpdateOptions(updateArgs)
-		opts.output = withNonTTYJSON(opts.output)
-		if err != nil {
-			exitWithError(err.Error(), opts.output)
-		}
-		if opts.payloadPackage != "" {
-			packageName = opts.payloadPackage
-		}
-		if packageName == "" {
-			exitWithError("Usage: monogrove update <package> --projects a,b|--all --dry-run, then the same with --yes --plan <id> instead of --dry-run", opts.output)
-		}
-		runUpdate(rootDir, packageName, opts)
-	case "internal":
-		opts, rest, err := parseOutputOptions(args[1:])
-		opts = withNonTTYJSON(opts)
-		exitOnArgError(err, opts)
-		if len(rest) > 0 {
-			exitWithError(fmt.Sprintf("unknown internal option %q", rest[0]), opts)
-		}
-		runInternal(rootDir, opts)
-	default:
-		// schema, version and help are handled above, before first-run setup.
-		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", args[0])
-		printHelp()
-		os.Exit(1)
-	}
 }
 
 // isDesktopServeInvocation recognizes the Mac app's private transport. The
@@ -323,86 +206,6 @@ func isTerminal(f *os.File) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-// runConfigCommand handles `monogrove config <subcommand>`. Supported:
-//
-//	get-root          prints the saved root path (or empty if none)
-//	set-root <path>   saves the given path to config (validates first)
-//	path              prints the on-disk config file path
-//	show              prints the full config as JSON
-//
-// Users can also edit the JSON file directly, which is why `path` exists.
-func runConfigCommand(args []string) {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: monogrove config <get-root|set-root|path|show> [args...]")
-		os.Exit(1)
-	}
-	switch args[0] {
-	case "get-root":
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if cfg == nil {
-			return // print nothing, exit 0
-		}
-		fmt.Println(cfg.RootPath)
-	case "set-root":
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: monogrove config set-root <path>")
-			os.Exit(1)
-		}
-		expanded, err := expandHome(args[1])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		abs, err := filepath.Abs(expanded)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if !info.IsDir() {
-			fmt.Fprintf(os.Stderr, "Error: %s is not a directory\n", abs)
-			os.Exit(1)
-		}
-		if err := config.Save(&config.Config{RootPath: abs}); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("Saved root: %s\n", abs)
-	case "path":
-		p, err := config.Path()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Println(p)
-	case "show":
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if cfg == nil {
-			fmt.Println("{}")
-			return
-		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(cfg)
-	default:
-		fmt.Fprintf(os.Stderr, "Unknown config subcommand: %s\n", args[0])
-		fmt.Fprintln(os.Stderr, "Usage: monogrove config <get-root|set-root|path|show>")
-		os.Exit(1)
-	}
-}
-
 // runTUI runs the terminal app. Pressing `r` quits it, shows the folder picker
 // and starts a new one for the chosen folder. Restarting avoids resetting the
 // scanner, registry cache, advisories, filters and cursors by hand.
@@ -412,14 +215,20 @@ func runTUI(rootDir string) {
 	// Ghostty from being cached as monochrome during package initialization.
 	tui.ConfigureColorProfile()
 
+	// Closing the terminal window or killing Monogrove must also stop a package
+	// manager it started. Ctrl-C arrives as a key press instead.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+
 	for {
-		p := tea.NewProgram(
-			tui.NewModel(rootDir),
-			tea.WithAltScreen(),
-			tea.WithMouseCellMotion(),
-		)
+		model := tui.NewModel(ctx, rootDir)
+		p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler())
 
 		final, err := p.Run()
+		if ctx.Err() != nil {
+			model.Wait()
+			os.Exit(1)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error running Monogrove: %v\n", err)
 			os.Exit(1)
@@ -428,6 +237,10 @@ func runTUI(rootDir string) {
 		// Run returns the final model, which says whether the user asked for
 		// another folder.
 		fm, ok := final.(tui.Model)
+		if ok && fm.StoppedUpdate != "" {
+			fmt.Fprintf(os.Stderr, "Update stopped: %s\n", fm.StoppedUpdate)
+			os.Exit(1)
+		}
 		if !ok || !fm.RequestRootChange {
 			return
 		}
@@ -439,517 +252,16 @@ func runTUI(rootDir string) {
 			if err == firstrun.ErrQuit {
 				return
 			}
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			exitOnError(err, outputOptions{})
 		}
 		rootDir = picked
 	}
 }
 
-// runScan does a quick scan and prints summary stats.
-func runScan(rootDir string, opts outputOptions) {
-	if !opts.json {
-		fmt.Printf("Scanning %s...\n", rootDir)
+// quantity writes a number with the right form of its noun.
+func quantity(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
 	}
-
-	s := scanner.New(rootDir)
-	result, err := s.Scan()
-	if err != nil {
-		exitWithError(err.Error(), opts)
-	}
-
-	if opts.json {
-		if err := writeJSON(os.Stdout, newScanResponse(result), opts); err != nil {
-			exitWithError(fmt.Sprintf("encoding scan JSON: %v", err), opts)
-		}
-		return
-	}
-
-	fmt.Printf("\nFound %d projects with %d unique dependencies (scanned in %dms)\n",
-		len(result.Projects), result.UniqueDeps, result.ScanTimeMs)
-
-	for _, p := range result.Projects {
-		fmt.Printf("  %-30s %d deps (%s)\n", p.Name, len(p.Dependencies), p.PackageManager)
-	}
-}
-
-// runOutdated scans, fetches registry data, and shows all outdated packages.
-func runOutdated(rootDir string, opts outputOptions) {
-	loaded := scanAndFetch(rootDir, opts.json)
-	result := loaded.Scan
-
-	spreads := analyzer.BuildPackageSpreads(result)
-
-	if opts.json {
-		out := newPackageSpreadResponses(filterPackageSpreads(spreads, func(spread analyzer.PackageSpread) bool {
-			return spread.WorstSeverity > scanner.Current
-		}))
-		if err := writeJSON(os.Stdout, out, opts); err != nil {
-			exitWithError(fmt.Sprintf("encoding outdated JSON: %v", err), opts)
-		}
-		return
-	}
-
-	// Human-readable output
-	outdatedCount := 0
-	for _, spread := range spreads {
-		if spread.WorstSeverity <= scanner.Current {
-			continue
-		}
-		outdatedCount++
-		severityLabel := strings.ToUpper(spread.WorstSeverity.String())
-		fmt.Printf("  [%s] %-30s latest: %-10s (%d projects)\n",
-			severityLabel, spread.Name, spread.LatestVersion, spread.ProjectCount)
-	}
-
-	if outdatedCount == 0 {
-		fmt.Println("No outdated packages found. Check whether any projects were skipped.")
-	} else {
-		fmt.Printf("\n%d outdated packages found.\n", outdatedCount)
-	}
-}
-
-// runCheck shows the dependency status for a single project.
-func runCheck(rootDir string, projectName string, opts outputOptions) {
-	loaded := scanAndFetch(rootDir, opts.json)
-	result := loaded.Scan
-
-	// Find the project
-	for _, p := range result.Projects {
-		if p.Name == projectName {
-			if opts.json {
-				if err := writeJSON(os.Stdout, newCheckResponse(p), opts); err != nil {
-					exitWithError(fmt.Sprintf("encoding check JSON: %v", err), opts)
-				}
-				return
-			}
-			health := p.HealthSummary()
-			fmt.Printf("%s (%s): %d dependencies\n\n", p.Name, p.PackageManager, len(p.Dependencies))
-			for _, gap := range scanner.Gaps(loaded.Coverage) {
-				if gap.Project != p.Name {
-					continue
-				}
-				extent := "Not fully checked"
-				if gap.Status == scanner.CoverageMissing {
-					extent = "Not checked"
-				}
-				fmt.Printf("  %s for security problems. %s.\n\n", extent, gap.Reason)
-			}
-
-			for severity, count := range health {
-				if count > 0 {
-					fmt.Printf("  %-10s %d\n", severity, count)
-				}
-			}
-
-			// Show outdated deps
-			fmt.Println()
-			for _, dep := range p.Dependencies {
-				if dep.Severity > scanner.Current && dep.Latest != "" {
-					fmt.Printf("  [%s] %-30s %s → %s\n",
-						strings.ToUpper(dep.Severity.String()),
-						dep.Name, dep.Current, dep.Latest)
-				}
-			}
-			return
-		}
-	}
-
-	exitWithError(fmt.Sprintf("project %q not found in %s", projectName, rootDir), opts)
-}
-
-type updateOptions struct {
-	planID         string
-	strategy       desktop.UpdateStrategy
-	all            bool
-	yes            bool
-	dryRun         bool
-	projects       []string
-	payloadPackage string
-	output         outputOptions
-}
-
-type updatePayload struct {
-	PlanID   string                 `json:"planId"`
-	Strategy desktop.UpdateStrategy `json:"strategy"`
-	Package  string                 `json:"package"`
-	Projects []string               `json:"projects"`
-	All      bool                   `json:"all"`
-	Yes      bool                   `json:"yes"`
-	DryRun   bool                   `json:"dryRun"`
-}
-
-func parseUpdateOptions(args []string) (updateOptions, error) {
-	var opts updateOptions
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch arg {
-		case "--plan", "--strategy":
-			if i+1 >= len(args) {
-				return opts, fmt.Errorf("%s requires a value", arg)
-			}
-			i++
-			if arg == "--plan" {
-				opts.planID = args[i]
-			} else {
-				opts.strategy = desktop.UpdateStrategy(args[i])
-			}
-		case "--all":
-			opts.all = true
-		case "--yes", "-y":
-			opts.yes = true
-		case "--dry-run":
-			opts.dryRun = true
-		case "--payload-json":
-			if i+1 >= len(args) {
-				return opts, fmt.Errorf("--payload-json requires a JSON object")
-			}
-			i++
-			if err := opts.applyPayload(strings.NewReader(args[i])); err != nil {
-				return opts, err
-			}
-		case "--payload-stdin":
-			if err := opts.applyPayload(os.Stdin); err != nil {
-				return opts, err
-			}
-		case "--projects":
-			if i+1 >= len(args) {
-				return opts, fmt.Errorf("--projects requires a comma-separated value")
-			}
-			i++
-			opts.projects = splitCSV(args[i])
-		case "--json":
-			opts.output.json = true
-		case "--ndjson":
-			opts.output.json = true
-			opts.output.ndjson = true
-		case "--fields":
-			if i+1 >= len(args) {
-				return opts, fmt.Errorf("--fields requires a comma-separated value")
-			}
-			i++
-			opts.output.fields = splitCSV(args[i])
-		case "--limit":
-			if i+1 >= len(args) {
-				return opts, fmt.Errorf("--limit requires a number")
-			}
-			i++
-			parsed, err := parseLimit(args[i])
-			if err != nil {
-				return opts, err
-			}
-			opts.output.limit = parsed
-		default:
-			switch {
-			case strings.HasPrefix(arg, "--projects="):
-				opts.projects = splitCSV(strings.TrimPrefix(arg, "--projects="))
-			case strings.HasPrefix(arg, "--fields="):
-				opts.output.fields = splitCSV(strings.TrimPrefix(arg, "--fields="))
-			case strings.HasPrefix(arg, "--limit="):
-				parsed, err := parseLimit(strings.TrimPrefix(arg, "--limit="))
-				if err != nil {
-					return opts, err
-				}
-				opts.output.limit = parsed
-			default:
-				return opts, fmt.Errorf("unknown update option %q", arg)
-			}
-		}
-	}
-	if opts.strategy != "" && opts.strategy != desktop.StrategyLatest && opts.strategy != desktop.StrategyNextMajor && opts.strategy != desktop.StrategyCurrentRange && opts.strategy != desktop.StrategySecurity {
-		return opts, fmt.Errorf("unknown update strategy %q", opts.strategy)
-	}
-	if opts.dryRun && opts.planID != "" {
-		return opts, fmt.Errorf("--plan executes an existing review; do not combine it with --dry-run")
-	}
-	if opts.yes && opts.dryRun {
-		return opts, fmt.Errorf("--yes and --dry-run cannot be used together")
-	}
-	if opts.all && len(opts.projects) > 0 {
-		return opts, fmt.Errorf("--all and --projects cannot be used together")
-	}
-	return opts, nil
-}
-
-func (opts *updateOptions) applyPayload(reader io.Reader) error {
-	var payload updatePayload
-	decoder := json.NewDecoder(reader)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil {
-		return fmt.Errorf("invalid update payload: %w", err)
-	}
-	opts.planID = payload.PlanID
-	opts.strategy = payload.Strategy
-	if payload.Package != "" {
-		opts.payloadPackage = payload.Package
-	}
-	if payload.Projects != nil {
-		opts.projects = payload.Projects
-	}
-	if payload.All {
-		opts.all = true
-	}
-	if payload.Yes {
-		opts.yes = true
-	}
-	if payload.DryRun {
-		opts.dryRun = true
-	}
-	return nil
-}
-
-func parseLimit(value string) (int, error) {
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed < 0 {
-		return 0, fmt.Errorf("--limit must be a non-negative integer")
-	}
-	return parsed, nil
-}
-
-func filterPackageSpreads(spreads []analyzer.PackageSpread, keep func(analyzer.PackageSpread) bool) []analyzer.PackageSpread {
-	filtered := make([]analyzer.PackageSpread, 0, len(spreads))
-	for _, spread := range spreads {
-		if keep(spread) {
-			filtered = append(filtered, spread)
-		}
-	}
-	return filtered
-}
-
-// runUpdate updates a specific package across all projects (or one project).
-func runUpdate(rootDir string, packageName string, opts updateOptions) {
-	if !opts.yes && !opts.dryRun {
-		exitWithError("refusing to change projects without confirmation; run --dry-run to review, then --yes --plan ID to apply", opts.output)
-	}
-	if err := updater.ValidatePackageName(packageName); err != nil {
-		exitWithError(err.Error(), opts.output)
-	}
-	service := desktop.NewService(rootDir)
-	ctx := context.Background()
-	req := desktop.UpdateRequest{Package: packageName, Projects: opts.projects, Strategy: opts.strategy, PlanID: opts.planID}
-	if !opts.dryRun {
-		if opts.planID == "" {
-			exitWithError("execution requires --plan ID from a reviewed dry run", opts.output)
-		}
-		run, err := service.RunSavedPlan(ctx, req, nil)
-		if err != nil {
-			exitWithError(err.Error(), opts.output)
-		}
-		if opts.output.json {
-			if err = writeJSON(os.Stdout, run, opts.output); err != nil {
-				exitWithError(err.Error(), opts.output)
-			}
-		} else {
-			for _, target := range run.Projects {
-				fmt.Printf("%s: success=%t %s\n", target.Project, target.Success, target.Error)
-			}
-		}
-		for _, target := range run.Projects {
-			if !target.Success {
-				os.Exit(1)
-			}
-		}
-		return
-	}
-	if len(req.Projects) == 0 && !opts.all {
-		exitWithError("select --projects or --all explicitly for the dry run", opts.output)
-	}
-	if _, err := service.Load(ctx, opts.projects, nil); err != nil {
-		exitWithError(err.Error(), opts.output)
-	}
-	plan, err := service.DryRunUpdate(ctx, req)
-	if err != nil {
-		exitWithError(err.Error(), opts.output)
-	}
-	if err = service.SaveReviewedPlan(plan.PlanID); err != nil {
-		exitWithError(err.Error(), opts.output)
-	}
-	if opts.output.json {
-		if err = writeJSON(os.Stdout, plan, opts.output); err != nil {
-			exitWithError(err.Error(), opts.output)
-		}
-	} else {
-		for _, target := range plan.Projects {
-			fmt.Printf("%s: %s\n", target.Project, target.Command)
-		}
-		fmt.Printf("Reviewed plan: %s\nPackage-manager lifecycle scripts may run. Run with --yes --plan %s and the same projects and strategy to apply.\n", plan.PlanID, plan.PlanID)
-	}
-}
-
-// runInternal shows the packages the scanned projects publish and use.
-func runInternal(rootDir string, opts outputOptions) {
-	loaded := scanAndFetch(rootDir, opts.json)
-	result := loaded.Scan
-	spreads := analyzer.BuildPackageSpreads(result)
-
-	internal := filterPackageSpreads(spreads, func(spread analyzer.PackageSpread) bool {
-		return spread.IsInternal
-	})
-	if opts.json {
-		if err := writeJSON(os.Stdout, newPackageSpreadResponses(internal), opts); err != nil {
-			exitWithError(fmt.Sprintf("encoding internal JSON: %v", err), opts)
-		}
-		return
-	}
-
-	found := false
-	for _, spread := range internal {
-		found = true
-		fmt.Printf("  %-30s latest: %-10s (%d projects)\n",
-			spread.Name, spread.LatestVersion, spread.ProjectCount)
-		for _, vu := range spread.VersionSpread {
-			fmt.Printf("    %-10s  %d projects  [%s]\n",
-				vu.Version, len(vu.Projects), vu.Severity)
-		}
-		fmt.Println()
-	}
-
-	if !found {
-		fmt.Println("None of these projects use a package that another one publishes.")
-	}
-}
-
-// scanAndFetch is a helper that runs both scan + registry fetch.
-// Used by the non-interactive CLI commands.
-func scanAndFetch(rootDir string, quiet bool) *groveapp.LoadResult {
-	if !quiet {
-		fmt.Fprintf(os.Stderr, "Scanning %s...\n", rootDir)
-	}
-	reg := registry.New(registry.WithNPMConfigFromRoot(rootDir))
-	adv := advisory.New()
-	ctx := context.Background()
-	loadResult, err := groveapp.Load(ctx, rootDir, reg, adv, nil, func(done, total int) {
-		if !quiet {
-			fmt.Fprintf(os.Stderr, "\rFetching: %d/%d packages", done, total)
-		}
-	})
-	if err != nil {
-		exitWithError(fmt.Sprintf("loading data: %v", err), outputOptions{json: quiet})
-	}
-	if !quiet {
-		fmt.Fprintln(os.Stderr) // New line after progress
-	}
-	writeLoadDiagnostics(os.Stderr, loadResult)
-
-	return loadResult
-}
-
-// writeLoadDiagnostics keeps failures and intentional privacy skips distinct.
-// A configured npm token means package names may be private, so those names are
-// never sent to OSV and must not be reported as failed requests. Reasons are
-// counted so stderr never shows package names.
-func writeLoadDiagnostics(output io.Writer, result *groveapp.LoadResult) {
-	if len(result.RegistryErrors) > 0 {
-		packageLabel := "packages"
-		if len(result.RegistryErrors) == 1 {
-			packageLabel = "package"
-		}
-		fmt.Fprintf(output, "Warning: %d %s could not be checked against the registry.\n", len(result.RegistryErrors), packageLabel)
-	}
-	if len(result.AdvisoryErrors) > 0 {
-		lookupLabel := "lookups"
-		if len(result.AdvisoryErrors) == 1 {
-			lookupLabel = "lookup"
-		}
-		fmt.Fprintf(output, "Warning: %d security %s failed.\n", len(result.AdvisoryErrors), lookupLabel)
-	}
-	if summary := scanner.GapSummary(scanner.Gaps(result.Coverage)); summary != "" {
-		fmt.Fprintf(output, "Warning: %s. Run monogrove review for details.\n", summary)
-	}
-	if len(result.AdvisorySkips) == 0 {
-		return
-	}
-
-	reasonCounts := make(map[string]int)
-	for _, err := range result.AdvisorySkips {
-		reason := safeAdvisorySkipReason(err)
-		reasonCounts[reason]++
-	}
-	reasons := make([]string, 0, len(reasonCounts))
-	for reason, count := range reasonCounts {
-		if len(reasonCounts) == 1 {
-			reasons = append(reasons, reason)
-		} else {
-			reasons = append(reasons, fmt.Sprintf("%d: %s", count, reason))
-		}
-	}
-	sort.Strings(reasons)
-	packageLabel := "packages"
-	if len(result.AdvisorySkips) == 1 {
-		packageLabel = "package"
-	}
-	verb := "were"
-	if len(result.AdvisorySkips) == 1 {
-		verb = "was"
-	}
-	fmt.Fprintf(
-		output,
-		"Notice: %d %s %s not sent to OSV.dev for security checks (%s).\n",
-		len(result.AdvisorySkips),
-		packageLabel,
-		verb,
-		strings.Join(reasons, "; "),
-	)
-}
-
-// safeAdvisorySkipReason passes on only the registry package's own errors. Any
-// other error could contain a package name or registry URL, so it gets a general
-// message instead.
-func safeAdvisorySkipReason(err error) string {
-	switch {
-	case errors.Is(err, registry.ErrAdvisoryInvalidPackage):
-		return registry.ErrAdvisoryInvalidPackage.Error()
-	case errors.Is(err, registry.ErrAdvisoryAuthenticatedRegistry):
-		return registry.ErrAdvisoryAuthenticatedRegistry.Error()
-	case errors.Is(err, registry.ErrAdvisoryCustomRegistry):
-		return registry.ErrAdvisoryCustomRegistry.Error()
-	default:
-		return "skipped to keep private package names private"
-	}
-}
-
-// printHelp shows usage information.
-func printHelp() {
-	fmt.Print(helpText())
-}
-
-func helpText() string {
-	return fmt.Sprintf(`Monogrove %s: find and update outdated and vulnerable npm packages
-
-Usage:
-  monogrove                    Open the terminal app
-  monogrove scan [--json]      Scan projects and show summary
-  monogrove outdated [--json]  Show all outdated dependencies
-  monogrove check <project> [--json]  Check a single project
-  monogrove update <pkg> --projects a,b --dry-run [--json]  Preview updates for selected projects
-  monogrove update <pkg> --all --dry-run       Preview updates for all outdated projects
-  monogrove update <pkg> --projects a,b --plan <id> --yes  Run a reviewed plan
-  monogrove update --payload-stdin --dry-run   Read update JSON payload from stdin
-  monogrove review --projects a,b --refresh --json  Review security findings and upgrades
-  monogrove investigate <pkg> --projects a,b --json Print an upgrade investigation prompt
-  monogrove defer <pkg> <version> --projects a --yes [--restore]
-  monogrove advisory-permission <pkg> allow|revoke --yes
-  monogrove internal [--json]         Show packages your own projects publish
-  monogrove schema --json             Show machine-readable command schema
-  monogrove help               Show this help
-  monogrove version            Show version
-
-Projects folder:
-  --root <path>           Folder containing your projects (overrides saved setting)
-  MONOGROVE_ROOT=<path>   Same via environment variable (--root wins)
-  Examples:
-    monogrove --root ~/work
-    monogrove --root=/srv/monorepo outdated --json
-    MONOGROVE_ROOT=~/oss monogrove
-
-Read/JSON flags:
-  --json                  Output JSON
-  --ndjson                Output newline-delimited JSON for lists
-  --fields name,count     Keep only listed top-level fields
-  --limit 20              Limit list output
-
-Update payload:
-  {"package":"typescript","projects":["web","docs"],"dryRun":true}
-
-`, version)
+	return fmt.Sprintf("%d %s", n, many)
 }

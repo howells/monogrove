@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,9 @@ func TestDetectPackageManager(t *testing.T) {
 		{name: "bun-text", file: "bun.lock", want: Bun},
 		{name: "bun-binary", file: "bun.lockb", want: Bun},
 		{name: "npm", file: "package-lock.json", want: NPM},
+		{name: "pnpm before installing", file: "pnpm-workspace.yaml", want: PNPM},
+		{name: "yarn before installing", file: ".yarnrc.yml", want: Yarn},
+		{name: "bun before installing", file: "bunfig.toml", want: Bun},
 	}
 
 	for _, tt := range tests {
@@ -34,7 +38,7 @@ func TestDetectPackageManager(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, tt.file), []byte("lock"), 0o644); err != nil {
 				t.Fatalf("WriteFile returned error: %v", err)
 			}
-			if got := detectPackageManager(dir); got != tt.want {
+			if got := detectPackageManager(dir, dir, os.ReadFile); got != tt.want {
 				t.Fatalf("detectPackageManager = %v, want %v", got, tt.want)
 			}
 		})
@@ -67,7 +71,7 @@ func TestDetectPackageManagerHonorsCorepackField(t *testing.T) {
 				"name": "ll1",
 				"packageManager": "`+tc.spec+`"
 			}`)
-			if got := detectPackageManager(dir); got != tc.want {
+			if got := detectPackageManager(dir, dir, os.ReadFile); got != tc.want {
 				t.Fatalf("detectPackageManager = %v, want %v", got, tc.want)
 			}
 		})
@@ -88,7 +92,7 @@ func TestDetectPackageManagerFieldOverridesLockfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatalf("WriteFile returned error: %v", err)
 	}
-	if got := detectPackageManager(dir); got != Bun {
+	if got := detectPackageManager(dir, dir, os.ReadFile); got != Bun {
 		t.Fatalf("detectPackageManager = %v, want %v (Corepack field should win over lockfile)", got, Bun)
 	}
 }
@@ -98,6 +102,12 @@ func TestCleanVersion(t *testing.T) {
 
 	if got := cleanVersion("^1.2.3"); got != "1.2.3" {
 		t.Fatalf("cleanVersion = %q, want 1.2.3", got)
+	}
+	if got := cleanVersion(">= 1.2.3"); got != "1.2.3" {
+		t.Fatalf("cleanVersion = %q, want 1.2.3", got)
+	}
+	if got := cleanVersion(">1.2.3"); got != ">1.2.3" {
+		t.Fatalf("cleanVersion = %q, but that range leaves 1.2.3 out", got)
 	}
 	if got := cleanVersion("npm:@acme/palette@^0.10.0"); got != "0.10.0" {
 		t.Fatalf("cleanVersion alias = %q, want 0.10.0", got)
@@ -1192,5 +1202,28 @@ func TestScanGivesProjectsWithTheSameFolderNameDifferentNames(t *testing.T) {
 	want := []string{"web", "client-a/web", "client-b/web", "api"}
 	if !sliceEqualUnordered(names, want) {
 		t.Fatalf("project names = %v, want %v", names, want)
+	}
+}
+
+func TestScanReturnsProjectsInPathOrder(t *testing.T) {
+	root := t.TempDir()
+	var want []string
+	for i := range 40 {
+		name := fmt.Sprintf("project-%02d", i)
+		want = append(want, name)
+		mustWriteJSON(t, filepath.Join(root, name, "package.json"), `{"name": "`+name+`"}`)
+	}
+	for range 5 {
+		result, err := New(root).Scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, project := range result.Projects {
+			got = append(got, project.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v", got)
+		}
 	}
 }

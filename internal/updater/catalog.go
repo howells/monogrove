@@ -1,92 +1,74 @@
 package updater
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
-// PnpmInstall is the workspace-root install that applies a catalog edit across
-// every consuming package.
+// PnpmInstall is the workspace-root install that applies a catalog edit to every
+// package using it.
 func PnpmInstall() Command {
 	return Command{Name: "pnpm", Args: []string{"install"}}
 }
 
-// RunCatalogUpdate applies a catalog version bump: it surgically edits the
-// entry in catalogFile, then runs `pnpm install` at installDir (the workspace
-// root) so the lockfile and every consumer pick up the new version. The file
-// is only rewritten when the edit succeeds, so a lookup failure leaves it
-// untouched. The original file mode is preserved.
-func RunCatalogUpdate(ctx context.Context, installDir, catalogFile, catalogName, pkg, newValue string) *UpdateResult {
-	return runCatalogUpdateValidated(ctx, installDir, catalogFile, catalogName, pkg, newValue, nil)
-}
-
-// RunCatalogUpdateValidated revalidates the catalog and install paths before
-// each mutation boundary. The validator is intentionally supplied by the
-// desktop service because it owns the canonical workspace root.
-func RunCatalogUpdateValidated(ctx context.Context, installDir, catalogFile, catalogName, pkg, newValue string, validate func() error) *UpdateResult {
-	return runCatalogUpdateValidated(ctx, installDir, catalogFile, catalogName, pkg, newValue, validate)
-}
-
-func runCatalogUpdateValidated(ctx context.Context, installDir, catalogFile, catalogName, pkg, newValue string, validate func() error) *UpdateResult {
+// WriteCatalogVersion changes one entry in catalogFile and returns the file's
+// new content. The file is rewritten only when the edit succeeds, and keeps its
+// mode. validate is called before each step to check that the paths are still
+// the reviewed ones.
+func WriteCatalogVersion(ctx context.Context, catalogFile, catalogName, pkg, newValue string, validate func() error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return &UpdateResult{Error: err.Error()}
+		return nil, err
 	}
-	if validate != nil {
-		if err := validate(); err != nil {
-			return &UpdateResult{Error: err.Error()}
-		}
+	if err := validate(); err != nil {
+		return nil, err
 	}
 	file, err := os.OpenFile(catalogFile, os.O_RDWR, 0)
 	if err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("opening %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("opening %s: %w", catalogFile, err)
 	}
 	defer file.Close()
 	if err := validateOpenCatalogFile(catalogFile, file); err != nil {
-		return &UpdateResult{Error: err.Error()}
+		return nil, err
 	}
 	content, err := io.ReadAll(file)
 	if err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("reading %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("reading %s: %w", catalogFile, err)
 	}
 	edited, err := SetCatalogVersion(content, catalogName, pkg, newValue)
 	if err != nil {
-		return &UpdateResult{Error: err.Error()}
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return &UpdateResult{Error: err.Error()}
+		return nil, err
 	}
-	if validate != nil {
-		if err := validate(); err != nil {
-			return &UpdateResult{Error: err.Error()}
-		}
+	if err := validate(); err != nil {
+		return nil, err
 	}
 	// Re-check that the still-open descriptor is the regular file now named
 	// by catalogFile. The write then happens through that descriptor, so a
 	// later pathname or symlink swap cannot redirect the mutation.
 	if err := validateOpenCatalogFile(catalogFile, file); err != nil {
-		return &UpdateResult{Error: err.Error()}
+		return nil, err
 	}
 	if err := file.Truncate(0); err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("truncating %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("truncating %s: %w", catalogFile, err)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("seeking %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("seeking %s: %w", catalogFile, err)
 	}
 	if _, err := file.Write(edited); err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("writing %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("writing %s: %w", catalogFile, err)
 	}
 	if err := file.Sync(); err != nil {
-		return &UpdateResult{Error: fmt.Sprintf("syncing %s: %v", catalogFile, err)}
+		return nil, fmt.Errorf("syncing %s: %w", catalogFile, err)
 	}
-	result := runUpdateValidated(ctx, installDir, PnpmInstall(), validate)
-	result.MutationApplied = true
-	if !result.Success {
-		result.OutcomeUnknown = true
-	}
-	return result
+	return edited, nil
 }
 
 func validateOpenCatalogFile(path string, file *os.File) error {
@@ -113,68 +95,86 @@ func validateOpenCatalogFile(path string, file *os.File) error {
 }
 
 // SetCatalogVersion returns content with the version of pkg in the given pnpm
-// catalog replaced by newValue. catalogName is "" for the default `catalog:`
-// block, or the name of an entry under `catalogs:`.
+// catalog replaced by newValue. catalogName is "" for the default catalog.
 //
-// The edit changes one line instead of rewriting the YAML, so indentation,
-// quoting, comments, key order and other blocks stay as they were. newValue is
-// the bare replacement version/range (e.g. "^19.2.7") and takes the quoting of
-// the value it replaces. It errors if the catalog or package entry cannot be
-// found.
+// Only the version's own characters change, so indentation, quoting, comments
+// and key order stay as they were. A version written in a way that can't be
+// replaced like that, such as across several lines, is an error.
 func SetCatalogVersion(content []byte, catalogName, pkg, newValue string) ([]byte, error) {
-	// Preserve the file's original trailing-newline state.
-	lines := strings.Split(string(content), "\n")
-	wantDefault := catalogName == ""
-
-	inDefault := false  // inside the top-level `catalog:` block
-	inCatalogs := false // inside the top-level `catalogs:` block
-	inNamed := false    // inside the requested named catalog under `catalogs:`
-	namedIndent := -1
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
+	node, err := catalogEntry(content, catalogName, pkg)
+	if err != nil {
+		return nil, err
+	}
+	cannotEdit := fmt.Errorf("the version of %q in %s has to be changed by hand", pkg, catalogLabel(catalogName))
+	// An npm alias keeps the package it points to.
+	if target, ok := strings.CutPrefix(node.Value, "npm:"); ok {
+		if at := strings.LastIndex(target, "@"); at > 0 {
+			target = target[:at]
 		}
-
-		if indentWidth(line) == 0 {
-			// A new top-level key ends any block we were tracking.
-			inDefault = wantDefault && topLevelKeyIs(line, "catalog")
-			inCatalogs = !wantDefault && topLevelKeyIs(line, "catalogs")
-			inNamed = false
-			namedIndent = -1
-			continue
-		}
-
-		e, ok := parseEntry(line)
-		if !ok {
-			continue
-		}
-
-		if wantDefault {
-			if inDefault && e.hasValue && e.key == pkg {
-				lines[i] = e.withValue(newValue)
-				return []byte(strings.Join(lines, "\n")), nil
-			}
-			continue
-		}
-
-		if !inCatalogs {
-			continue
-		}
-		if !e.hasValue {
-			// A nested mapping header under `catalogs:` is a named catalog.
-			inNamed = e.key == catalogName
-			namedIndent = e.indentWidth()
-			continue
-		}
-		if inNamed && e.indentWidth() > namedIndent && e.key == pkg {
-			lines[i] = e.withValue(newValue)
-			return []byte(strings.Join(lines, "\n")), nil
-		}
+		newValue = "npm:" + target + "@" + newValue
 	}
 
-	return nil, fmt.Errorf("catalog entry %q not found in %s", pkg, catalogLabel(catalogName))
+	lines := strings.SplitAfter(string(content), "\n")
+	if node.Kind != yaml.ScalarNode || node.Line > len(lines) {
+		return nil, cannotEdit
+	}
+	line := lines[node.Line-1]
+	characters := []rune(line) // which is what Column counts
+	if node.Column > len(characters) {
+		return nil, cannotEdit
+	}
+	start := len(string(characters[:node.Column-1]))
+	if node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 {
+		start++
+	}
+	rest, ok := strings.CutPrefix(line[start:], node.Value)
+	if !ok {
+		return nil, cannotEdit
+	}
+	lines[node.Line-1] = line[:start] + newValue + rest
+	edited := []byte(strings.Join(lines, ""))
+
+	// Read the result back, because YAML can give characters in the new version
+	// a meaning of their own.
+	if node, err = catalogEntry(edited, catalogName, pkg); err != nil || node.Value != newValue {
+		return nil, cannotEdit
+	}
+	return edited, nil
+}
+
+// catalogEntry finds the version of pkg in a pnpm-workspace.yaml, where the
+// catalog itself lists it. One merged in with "<<" belongs to other catalogs too,
+// so it doesn't count.
+func catalogEntry(content []byte, catalogName, pkg string) (*yaml.Node, error) {
+	var file yaml.Node
+	if err := yaml.Unmarshal(content, &file); err != nil {
+		return nil, fmt.Errorf("reading the catalog: %w", err)
+	}
+	named := yamlValue(yamlValue(&file, "catalogs"), cmp.Or(catalogName, "default"))
+	node := yamlValue(named, pkg)
+	if catalogName == "" {
+		node = cmp.Or(yamlValue(yamlValue(&file, "catalog"), pkg), node)
+	}
+	if node == nil {
+		return nil, fmt.Errorf("catalog entry %q not found in %s", pkg, catalogLabel(catalogName))
+	}
+	return node, nil
+}
+
+// yamlValue returns the value of a key in a mapping, or nil.
+func yamlValue(node *yaml.Node, key string) *yaml.Node {
+	if node != nil && node.Kind == yaml.DocumentNode {
+		node = node.Content[0]
+	}
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
 }
 
 func catalogLabel(catalogName string) string {
@@ -182,124 +182,4 @@ func catalogLabel(catalogName string) string {
 		return "the default catalog"
 	}
 	return fmt.Sprintf("catalog %q", catalogName)
-}
-
-func indentWidth(line string) int {
-	return len(line) - len(strings.TrimLeft(line, " "))
-}
-
-// topLevelKeyIs reports whether a column-0 line is the mapping key `key:`
-// (ignoring a trailing comment), e.g. topLevelKeyIs("catalog:", "catalog").
-func topLevelKeyIs(line, key string) bool {
-	e, ok := parseEntry(line)
-	return ok && !e.hasValue && e.key == key
-}
-
-// entry is a parsed "key: value" mapping line broken into pieces that can be
-// reassembled losslessly.
-type entry struct {
-	indent   string // leading spaces
-	keyRaw   string // key exactly as written, including any quotes
-	key      string // unquoted key, for matching
-	sep      string // the ":" and the spaces up to the value
-	valueRaw string // value token exactly as written, including any quotes ("" if none)
-	trailing string // whitespace + inline comment after the value (or after sep)
-	hasValue bool
-}
-
-func (e entry) indentWidth() int { return len(e.indent) }
-
-// withValue rebuilds the line with a new bare value, inheriting the original
-// value's quote style so the file's formatting is preserved.
-func (e entry) withValue(newValue string) string {
-	quoted := newValue
-	if len(e.valueRaw) >= 2 {
-		switch e.valueRaw[0] {
-		case '"':
-			quoted = `"` + newValue + `"`
-		case '\'':
-			quoted = "'" + newValue + "'"
-		}
-	}
-	return e.indent + e.keyRaw + e.sep + quoted + e.trailing
-}
-
-// parseEntry splits a YAML mapping line into its pieces. It handles quoted or
-// bare keys and quoted or bare scalar values, and treats a key with no value
-// (a nested mapping header) as hasValue=false. Returns ok=false for lines that
-// are not "key:" / "key: value" mappings (e.g. sequence items).
-func parseEntry(line string) (entry, bool) {
-	var e entry
-	i := indentWidth(line)
-	e.indent = line[:i]
-	rest := line[i:]
-	if rest == "" || strings.HasPrefix(rest, "-") {
-		return e, false
-	}
-
-	// Key: quoted or bare up to the ":".
-	if rest[0] == '"' || rest[0] == '\'' {
-		q := rest[0]
-		j := 1
-		for j < len(rest) && rest[j] != q {
-			j++
-		}
-		if j >= len(rest) {
-			return e, false // unterminated quote
-		}
-		e.keyRaw = rest[:j+1]
-		e.key = rest[1:j]
-		rest = rest[j+1:]
-	} else {
-		j := strings.IndexByte(rest, ':')
-		if j < 0 {
-			return e, false
-		}
-		e.keyRaw = rest[:j]
-		e.key = rest[:j]
-		rest = rest[j:]
-	}
-
-	if rest == "" || rest[0] != ':' {
-		return e, false
-	}
-	rest = rest[1:] // consume ":"
-
-	// Spaces between ":" and the value belong with the separator.
-	k := 0
-	for k < len(rest) && (rest[k] == ' ' || rest[k] == '\t') {
-		k++
-	}
-	e.sep = ":" + rest[:k]
-	rest = rest[k:]
-
-	// No value (or only a comment) => a nested mapping header.
-	if rest == "" || strings.HasPrefix(rest, "#") {
-		e.trailing = rest
-		e.hasValue = false
-		return e, true
-	}
-
-	// Value token: quoted or bare (up to whitespace).
-	if rest[0] == '"' || rest[0] == '\'' {
-		q := rest[0]
-		j := 1
-		for j < len(rest) && rest[j] != q {
-			j++
-		}
-		if j < len(rest) {
-			j++ // include closing quote
-		}
-		e.valueRaw = rest[:j]
-		e.trailing = rest[j:]
-	} else {
-		j := 0
-		for j < len(rest) && rest[j] != ' ' && rest[j] != '\t' {
-			j++
-		}
-		e.valueRaw = rest[:j]
-		e.trailing = rest[j:]
-	}
-	e.hasValue = e.valueRaw != ""
-	return e, true
 }

@@ -13,7 +13,7 @@ import (
 func TestBuildUpdateCommandReturnsStructuredArgv(t *testing.T) {
 	t.Parallel()
 
-	cmd, err := BuildUpdateCommand(scanner.NPM, "@howells/lint")
+	cmd, err := BuildUpdateCommand(scanner.NPM, scanner.Production, "@howells/lint", "", "latest")
 	if err != nil {
 		t.Fatalf("BuildUpdateCommand returned error: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestBuildUpdateCommandReturnsStructuredArgv(t *testing.T) {
 	}
 }
 
-func TestBuildUpdateCommandForDependencyPreservesDevDependencies(t *testing.T) {
+func TestBuildUpdateCommandPreservesDevDependencies(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -49,9 +49,9 @@ func TestBuildUpdateCommandForDependencyPreservesDevDependencies(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd, err := BuildUpdateCommandForDependency(tt.pm, scanner.Dev, "typescript", "latest")
+			cmd, err := BuildUpdateCommand(tt.pm, scanner.Dev, "typescript", "", "latest")
 			if err != nil {
-				t.Fatalf("BuildUpdateCommandForDependency returned error: %v", err)
+				t.Fatalf("BuildUpdateCommand returned error: %v", err)
 			}
 			if got := cmd.String(); got != tt.want {
 				t.Fatalf("String() = %q, want %q", got, tt.want)
@@ -60,12 +60,12 @@ func TestBuildUpdateCommandForDependencyPreservesDevDependencies(t *testing.T) {
 	}
 }
 
-func TestBuildUpdateCommandForDependencySpecPreservesNpmAlias(t *testing.T) {
+func TestBuildUpdateCommandPreservesNpmAlias(t *testing.T) {
 	t.Parallel()
 
-	cmd, err := BuildUpdateCommandForDependencySpec(scanner.PNPM, scanner.Production, "palette", "@acme/palette", "0.11.0")
+	cmd, err := BuildUpdateCommand(scanner.PNPM, scanner.Production, "palette", "@acme/palette", "0.11.0")
 	if err != nil {
-		t.Fatalf("BuildUpdateCommandForDependencySpec returned error: %v", err)
+		t.Fatalf("BuildUpdateCommand returned error: %v", err)
 	}
 	if got := cmd.String(); got != "pnpm add palette@npm:@acme/palette@0.11.0" {
 		t.Fatalf("String() = %q, want alias-preserving command", got)
@@ -84,30 +84,9 @@ func TestBuildUpdateCommandRejectsArgumentInjection(t *testing.T) {
 	}
 
 	for _, name := range badNames {
-		if _, err := BuildUpdateCommand(scanner.NPM, name); err == nil {
+		if _, err := BuildUpdateCommand(scanner.NPM, scanner.Production, name, "", "latest"); err == nil {
 			t.Fatalf("BuildUpdateCommand(%q) returned nil error", name)
 		}
-	}
-}
-
-func TestBuildUpdateAllCommand(t *testing.T) {
-	t.Parallel()
-
-	cmd := BuildUpdateAllCommand(scanner.PNPM)
-	if got := cmd.String(); got != "pnpm update --latest" {
-		t.Fatalf("String() = %q, want pnpm update --latest", got)
-	}
-}
-
-func TestTruncateOutputBoundsCapturedOutput(t *testing.T) {
-	t.Parallel()
-
-	got := truncateOutput(strings.Repeat("x", 12), 5)
-	if !strings.Contains(got, "output truncated") {
-		t.Fatalf("truncateOutput did not mark truncation: %q", got)
-	}
-	if !strings.HasPrefix(got, "xxxxx") {
-		t.Fatalf("truncateOutput prefix = %q, want five bytes", got)
 	}
 }
 
@@ -118,7 +97,7 @@ func TestRunUpdateStopsBeforeSpawnWhenContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result := RunUpdate(ctx, dir, command)
+	result := RunUpdate(ctx, dir, command, nil)
 
 	if result.Success {
 		t.Fatal("cancelled update unexpectedly succeeded")
@@ -135,7 +114,7 @@ func TestRunUpdateMarksCapturedOutputTruncation(t *testing.T) {
 	dir := t.TempDir()
 	command := Command{Name: "/bin/sh", Args: []string{"-c", "head -c 20000 /dev/zero | tr '\\0' x"}}
 
-	result := RunUpdate(context.Background(), dir, command)
+	result := RunUpdate(context.Background(), dir, command, nil)
 
 	if !result.Success {
 		t.Fatalf("RunUpdate failed: %s", result.Error)

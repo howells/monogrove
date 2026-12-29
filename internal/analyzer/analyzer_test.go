@@ -17,13 +17,17 @@ func TestClassifySeverity(t *testing.T) {
 		latest  string
 		want    scanner.UpdateSeverity
 	}{
-		{name: "current", current: "^1.2.3", latest: "1.2.3", want: scanner.Current},
+		{name: "current", current: "1.2.3", latest: "1.2.3", want: scanner.Current},
 		{name: "patch", current: "1.2.3", latest: "1.2.4", want: scanner.Patch},
 		{name: "minor", current: "1.2.3", latest: "1.3.0", want: scanner.Minor},
 		{name: "major", current: "1.2.3", latest: "2.0.0", want: scanner.Major},
 		{name: "two majors is still version drift", current: "1.2.3", latest: "3.0.0", want: scanner.Major},
-		{name: "workspace unknown is not outdated", current: "workspace:*", latest: "1.0.0", want: scanner.Current},
-		{name: "invalid unknown is not guessed", current: "latest", latest: "1.0.0", want: scanner.Current},
+		{name: "workspace", current: "workspace:*", latest: "1.0.0", want: scanner.Unknown},
+		{name: "wildcard", current: "1.x", latest: "2.0.0", want: scanner.Unknown},
+		{name: "two ranges", current: "1.0.0 || ^2.0.0", latest: "3.0.0", want: scanner.Unknown},
+		{name: "upper limit", current: "<2.0.0", latest: "2.0.0", want: scanner.Unknown},
+		{name: "lower limit", current: ">2.0.0", latest: "2.0.0", want: scanner.Unknown},
+		{name: "tag", current: "latest", latest: "1.0.0", want: scanner.Unknown},
 	}
 
 	for _, tt := range tests {
@@ -209,5 +213,25 @@ func TestBuildPackageSpreadsUsesVersionsForGuidance(t *testing.T) {
 	}
 	if len(spreads[0].Guidance) != 1 || spreads[0].Guidance[0].ID != "core-js-v2" {
 		t.Fatalf("Guidance = %#v, want core-js-v2 note", spreads[0].Guidance)
+	}
+}
+
+func TestPackageSpreadsKeepTheWorstAdvisoryRating(t *testing.T) {
+	project := func(name, version, rating string) scanner.Project {
+		return scanner.Project{Name: name, Dependencies: []scanner.Dependency{{
+			Name: "tar", Current: version, Severity: scanner.Critical, SecuritySeverity: rating,
+		}}}
+	}
+	spreads := BuildPackageSpreads(&scanner.ScanResult{Projects: []scanner.Project{
+		project("a", "1.0.0", "HIGH"), project("b", "2.0.0", "CRITICAL"), project("c", "2.0.0", "HIGH"),
+	}})
+	if got := spreads[0].Security; got != "CRITICAL" {
+		t.Errorf("package rating = %q", got)
+	}
+	for i, want := range []string{"critical", "high"} { // Newest version first.
+		usage := spreads[0].VersionSpread[i]
+		if got := scanner.SeverityLabel(usage.Severity, usage.Security); got != want {
+			t.Errorf("%s = %q, want %q", usage.Version, got, want)
+		}
 	}
 }

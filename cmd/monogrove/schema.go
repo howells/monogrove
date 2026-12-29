@@ -1,0 +1,157 @@
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func runHelp(args []string) {
+	opts, _, err := parseOutputOptions(args)
+	if err != nil || !opts.json {
+		fmt.Print(helpText())
+		return
+	}
+	exitOnUsageError(checkFields(commandSchemaResponse{}, opts.fields), opts)
+	exitOnError(writeJSON(os.Stdout, schemaResponse(), opts), opts)
+}
+
+func runSchema(args []string) {
+	opts, _ := readArguments(args, 0, "monogrove schema [--json]", commandSchemaResponse{})
+	opts.json = true
+	exitOnError(writeJSON(os.Stdout, schemaResponse(), opts), opts)
+}
+
+func helpText() string {
+	return fmt.Sprintf(`Monogrove %s: find and update outdated and vulnerable npm packages
+
+Usage:
+  monogrove                    Open the terminal app
+  monogrove scan [--json]      Scan projects and show summary
+  monogrove outdated [--json]  Show all outdated dependencies
+  monogrove check <project> [--json]  Check a single project
+  monogrove update <pkg> --projects a,b --dry-run [--json]  Preview updates for selected projects
+  monogrove update <pkg> --all --dry-run       Preview updates for all outdated projects
+  monogrove update <pkg> --projects a,b --plan <id> --yes  Run a reviewed plan
+  monogrove update --payload-stdin --dry-run   Read update JSON payload from stdin
+  monogrove review [--projects a,b] [--refresh] [--json]  Review security findings and upgrades
+  monogrove investigate <pkg> --projects a,b --json Print an upgrade investigation prompt
+  monogrove defer <pkg> <version> --projects a --yes [--restore]
+  monogrove advisory-permission <pkg> allow|revoke --yes
+  monogrove internal [--json]         Show packages your own projects publish
+  monogrove config get-root|set-root <path>|path|show  Read or save the projects folder
+  monogrove schema --json             Show machine-readable command schema
+  monogrove help               Show this help
+  monogrove version            Show version
+
+Projects folder:
+  --root <path>           Folder containing your projects (overrides saved setting)
+  MONOGROVE_ROOT=<path>   Same via environment variable (--root wins)
+  Examples:
+    monogrove --root ~/work
+    monogrove --root=/srv/monorepo outdated --json
+    MONOGROVE_ROOT=~/oss monogrove
+
+Read/JSON flags:
+  --json                  Output JSON
+  --ndjson                Output newline-delimited JSON for lists
+  --fields name,count     Keep only listed top-level fields
+  --limit 20              Limit list output
+
+Update payload:
+  {"package":"typescript","projects":["web","docs"],"dryRun":true}
+
+`, version)
+}
+
+type commandSchemaResponse struct {
+	Name        string                 `json:"name"`
+	Version     string                 `json:"version"`
+	Description string                 `json:"description"`
+	GlobalFlags []commandFlag          `json:"globalFlags,omitempty"`
+	Commands    []commandSchemaCommand `json:"commands"`
+	Safety      commandSchemaSafety    `json:"safety"`
+	Output      commandSchemaOutput    `json:"output"`
+}
+
+type commandSchemaCommand struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Arguments   []commandArgument `json:"arguments,omitempty"`
+	Flags       []commandFlag     `json:"flags,omitempty"`
+	Mutates     bool              `json:"mutates"`
+}
+
+type commandArgument struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+}
+
+type commandFlag struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+}
+
+type commandSchemaSafety struct {
+	MutationsRequireYes bool   `json:"mutationsRequireYes"`
+	DryRunSupported     bool   `json:"dryRunSupported"`
+	InputValidation     string `json:"inputValidation"`
+}
+
+type commandSchemaOutput struct {
+	Formats []string `json:"formats"`
+	Fields  bool     `json:"fields"`
+	Limit   bool     `json:"limit"`
+}
+
+func schemaResponse() commandSchemaResponse {
+	outputFlags := []commandFlag{
+		{Name: "--json", Type: "boolean", Description: "Output JSON."},
+		{Name: "--ndjson", Type: "boolean", Description: "Output newline-delimited JSON for lists."},
+		{Name: "--fields", Type: "csv", Description: "Return only the listed top-level fields."},
+		{Name: "--limit", Type: "integer", Description: "Limit list fields or list outputs."},
+	}
+	return commandSchemaResponse{
+		Name:        "monogrove",
+		Version:     version,
+		Description: "Find and update outdated and vulnerable npm packages across your projects.",
+		GlobalFlags: []commandFlag{
+			{Name: "--root", Type: "string", Description: "Projects folder to scan (overrides saved setting and MONOGROVE_ROOT)."},
+		},
+		Commands: []commandSchemaCommand{
+			{Name: "review", Description: "Security findings, release notes and lockfile coverage.", Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--refresh", Type: "boolean", Description: "Ignore cached registry and security results."})},
+			{Name: "investigate", Description: "Print a read-only upgrade investigation prompt for selected projects; runs nothing.", Arguments: []commandArgument{{Name: "package", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "One to ten selected projects."})},
+			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
+			{Name: "advisory-permission", Description: "Allow or revoke public OSV.dev security lookups for one package on its registry.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "allow|revoke", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this security lookup permission."})},
+			{Name: "scan", Description: "Scan projects under the configured folder.", Flags: outputFlags},
+			{Name: "outdated", Description: "List outdated packages across projects.", Flags: outputFlags},
+			{Name: "check", Description: "Show dependency status for one project.", Arguments: []commandArgument{{Name: "project", Required: true}}, Flags: outputFlags},
+			{Name: "internal", Description: "Show packages your own projects publish.", Flags: outputFlags},
+			{Name: "update", Description: "Update or dry-run one package across selected projects.", Arguments: []commandArgument{{Name: "package", Required: false}}, Mutates: true, Flags: []commandFlag{
+				{Name: "--plan", Type: "string", Description: "Run the reviewed plan ID with --yes and the same projects and strategy."},
+				{Name: "--strategy", Type: "string", Description: "security, currentRange, nextMajor or latest."},
+				{Name: "--dry-run", Type: "boolean", Description: "Preview commands without changing projects."},
+				{Name: "--yes", Type: "boolean", Description: "Required to run updates."},
+				{Name: "--all", Type: "boolean", Description: "Include every outdated project for this package."},
+				{Name: "--projects", Type: "csv", Description: "Include only these comma-separated projects."},
+				{Name: "--payload-json", Type: "json", Description: "Raw update payload: {\"package\":\"typescript\",\"projects\":[\"motif\"],\"dryRun\":true}."},
+				{Name: "--payload-stdin", Type: "boolean", Description: "Read the raw update payload JSON object from stdin."},
+				{Name: "--json", Type: "boolean", Description: "Output JSON."},
+				{Name: "--ndjson", Type: "boolean", Description: "Output newline-delimited JSON results."},
+				{Name: "--fields", Type: "csv", Description: "Return only the listed top-level fields. A dry run's planId also needs projects."},
+			}},
+			{Name: "config", Description: "Read or save the projects folder.", Mutates: true, Arguments: []commandArgument{{Name: "get-root|set-root|path|show", Required: true}, {Name: "folder (set-root only)", Required: false}}},
+			{Name: "schema", Description: "Describe commands, arguments, and flags as JSON."},
+		},
+		Safety: commandSchemaSafety{
+			MutationsRequireYes: true,
+			DryRunSupported:     true,
+			InputValidation:     "npm package names reject control characters, path traversal, query fragments, and shell-style arguments",
+		},
+		Output: commandSchemaOutput{
+			Formats: []string{"human", "json", "ndjson"},
+			Fields:  true,
+			Limit:   true,
+		},
+	}
+}

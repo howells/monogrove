@@ -36,6 +36,7 @@ type PackageSpread struct {
 	IsInternal    bool                   // Does one of the scanned projects publish this package?
 	IsCatalog     bool                   // Is this managed by a pnpm catalog in any consumer?
 	WorstSeverity scanner.UpdateSeverity // Most urgent update needed
+	Security      string                 // Worst advisory rating in any project, if any
 	Guidance      []guidance.Note        // Lightweight editorial notes, if any
 }
 
@@ -45,6 +46,7 @@ type VersionUsage struct {
 	Source   scanner.VersionSource  // Whether Version came from a lockfile or manifest range
 	Projects []string               // Names of projects using this version
 	Severity scanner.UpdateSeverity // How far behind is this version?
+	Security string                 // Worst advisory rating among those projects, if any
 }
 
 // OverallStats provides high-level numbers for the dashboard.
@@ -56,7 +58,7 @@ type OverallStats struct {
 	PatchCount    int // Need patch updates
 	MinorCount    int // Need minor updates
 	MajorCount    int // Need major updates
-	CriticalCount int // Have security issues
+	CriticalCount int // Have a HIGH or CRITICAL advisory
 	ScanTimeMs    int64
 }
 
@@ -99,10 +101,7 @@ func Analyze(
 			// HIGH and CRITICAL advisories raise the severity to Critical. MODERATE
 			// and LOW ones are recorded without changing it.
 			if advisoryData != nil && dep.Source == scanner.VersionSourceLockfile {
-				for _, a := range advisoryData[registryName] {
-					if !a.Affects(dep.Current) {
-						continue
-					}
+				for _, a := range advisory.Affecting(advisoryData[registryName], dep.Current) {
 					dep.Advisories = append(dep.Advisories, a.ID)
 					if a.Severity.Rank() > advisory.Severity(dep.SecuritySeverity).Rank() {
 						dep.SecuritySeverity = string(a.Severity)
@@ -162,6 +161,7 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 	// can differ, because only versions read from a lockfile are checked against
 	// advisories.
 	severityMap := make(map[string]map[string]scanner.UpdateSeverity)
+	securityMap := make(map[string]map[string]string)
 	sourceMap := make(map[string]map[string]scanner.VersionSource)
 
 	// Track latest version and internal status per package
@@ -184,6 +184,11 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 			if old, ok := severityMap[dep.Name][dep.Current]; !ok || dep.Severity > old {
 				severityMap[dep.Name][dep.Current] = dep.Severity
 			}
+
+			if _, ok := securityMap[dep.Name]; !ok {
+				securityMap[dep.Name] = make(map[string]string)
+			}
+			securityMap[dep.Name][dep.Current] = worseRating(securityMap[dep.Name][dep.Current], dep.SecuritySeverity)
 
 			if _, ok := sourceMap[dep.Name]; !ok {
 				sourceMap[dep.Name] = make(map[string]scanner.VersionSource)
@@ -213,23 +218,21 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 		totalProjects := 0
 		var versionUsages []VersionUsage
 		worstSeverity := scanner.Unknown
+		security := ""
 
 		for version, projects := range versions {
-			// Use the severity Analyze set. Without it the value is Current, so
-			// work it out from the versions.
 			severity := severityMap[pkgName][version]
-			if severity == scanner.Current {
-				severity = classifySeverity(version, latest)
-			}
 			if severity > worstSeverity {
 				worstSeverity = severity
 			}
+			security = worseRating(security, securityMap[pkgName][version])
 
 			versionUsages = append(versionUsages, VersionUsage{
 				Version:  version,
 				Source:   sourceMap[pkgName][version],
 				Projects: projects,
 				Severity: severity,
+				Security: securityMap[pkgName][version],
 			})
 			totalProjects += len(projects)
 		}
@@ -254,6 +257,7 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 			IsInternal:    internalMap[pkgName],
 			IsCatalog:     catalogMap[pkgName],
 			WorstSeverity: worstSeverity,
+			Security:      security,
 			Guidance:      guidance.Lookup(pkgName, versionsForGuidance),
 		})
 	}
@@ -269,18 +273,23 @@ func BuildPackageSpreads(result *scanner.ScanResult) []PackageSpread {
 	return spreads
 }
 
-// classifySeverity compares two version strings and returns how significant
-// the version drift is. Advisories are handled separately, in Analyze.
-func classifySeverity(current, latest string) scanner.UpdateSeverity {
-	if latest == "" || current == "" {
-		return scanner.Current
+// worseRating returns the more serious of two advisory ratings.
+func worseRating(a, b string) string {
+	if advisory.Severity(b).Rank() > advisory.Severity(a).Rank() {
+		return b
 	}
+	return a
+}
 
+// classifySeverity compares two version strings and returns how significant
+// the version drift is. Advisories are handled separately, in Analyze. It is
+// Unknown when either isn't a version, such as the range "1.x || 2.x" of a
+// project with no lockfile.
+func classifySeverity(current, latest string) scanner.UpdateSeverity {
 	current = normalizeVersion(current)
 	latest = normalizeVersion(latest)
-
-	if current == "" || latest == "" || current == latest {
-		return scanner.Current
+	if current == "" || latest == "" {
+		return scanner.Unknown
 	}
 
 	cMajor := semver.Major(current)
@@ -308,14 +317,6 @@ func classifySeverity(current, latest string) scanner.UpdateSeverity {
 }
 
 func normalizeVersion(v string) string {
-	v = strings.TrimSpace(v)
-	v = strings.TrimLeft(v, "^~>=<")
-	if v == "" ||
-		strings.HasPrefix(v, "workspace:") ||
-		strings.HasPrefix(v, "link:") ||
-		strings.HasPrefix(v, "file:") {
-		return ""
-	}
 	if !strings.HasPrefix(v, "v") {
 		v = "v" + v
 	}

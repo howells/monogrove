@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/howells/monogrove/internal/analyzer"
 	"github.com/howells/monogrove/internal/scanner"
 )
@@ -34,16 +35,12 @@ func (m Model) renderWorkspace() string {
 
 // renderWorkspaceSplit renders sidebar | detail with a vertical rule.
 func (m Model) renderWorkspaceSplit() string {
-	height := m.workspaceContentHeight()
+	height := m.workspaceHeight()
 	sidebarWidth := workspaceSidebarWidth(m.width)
 	// Fixed width, so the divider stays put whichever severities are listed.
-	sidebar := lipgloss.NewStyle().Width(sidebarWidth).Render(m.renderSidebar(sidebarWidth, height))
+	sidebar := lipgloss.NewStyle().Width(sidebarWidth).Render(m.renderSidebar(sidebarWidth))
 	rule := m.renderVerticalRule(height)
-	detailWidth := m.width - sidebarWidth - 1
-	if detailWidth < 30 {
-		detailWidth = 30
-	}
-	detail := m.renderDetail(detailWidth, height)
+	detail := m.renderDetail(m.width-sidebarWidth-1, height)
 	return lipgloss.JoinHorizontal(lipgloss.Top, sidebar, rule, detail)
 }
 
@@ -61,86 +58,98 @@ func workspaceSidebarWidth(totalWidth int) int {
 }
 
 // renderWorkspaceStacked renders a single column for narrow terminals, with the
-// sidebar at the top and the focused package's details underneath.
+// sidebar at the top and the focused package's details underneath. A window too
+// short for both shows only the sidebar.
 func (m Model) renderWorkspaceStacked() string {
-	var b strings.Builder
-	width := m.width
-	if width <= 0 {
-		width = 80
+	width := m.widthOrDefault()
+	sidebar := m.renderSidebar(width)
+	detailHeight := m.workspaceHeight() - m.sidebarHeight() - stackedRuleRows
+	if detailHeight <= 0 {
+		return sidebar
 	}
-	height := m.workspaceContentHeight()
-	listHeight := height / 2
-	if listHeight < 5 {
-		listHeight = 5
-	}
-	detailHeight := height - listHeight - 1
-	if detailHeight < 5 {
-		detailHeight = 5
-	}
-	b.WriteString(m.renderSidebar(width, listHeight))
-	b.WriteString("\n")
 	// A short dim rule is enough here, because renderDetail starts with a
 	// section header.
-	b.WriteString(dimStyle.Render("  ─ ─ ─"))
-	b.WriteString("\n\n")
-	b.WriteString(m.renderDetail(width, detailHeight))
-	return b.String()
+	return sidebar + "\n" + dimStyle.Render("  ─ ─ ─") + "\n\n" + m.renderDetail(width, detailHeight)
 }
 
-// workspaceContentHeight is how many rows the workspace can take. It accounts
-// for title row (1), separator (1), tab row (1), separator (1), stats line (1),
-// scope chips line (1), help bar (2). That's ~8 chrome rows.
-func (m Model) workspaceContentHeight() int {
-	h := m.height - 9
-	if h < 8 {
-		h = 8
+const (
+	// chromeRows are the title, the rule under it, and the help bar with the
+	// blank row above it.
+	chromeRows = 4
+	// stackedRuleRows are the short rule and the blank row after it.
+	stackedRuleRows = 2
+	// stackedMinHeight is the shortest workspace that stacks both panes.
+	stackedMinHeight = 18
+	// counterRows are the "12/40" position under a list that scrolls, and the
+	// blank row above it.
+	counterRows = 2
+)
+
+// workspaceHeight is how many rows the workspace can take.
+func (m Model) workspaceHeight() int {
+	height := m.height - chromeRows
+	if banner := m.renderBanner(); banner != "" {
+		height -= lipgloss.Height(banner) + 1 // And the blank row after it.
 	}
-	return h
+	return max(height, 1)
+}
+
+// sidebarHeight is the sidebar's share of the workspace. A short list takes only
+// the rows it needs and leaves the rest to the details.
+func (m Model) sidebarHeight() int {
+	height := m.workspaceHeight()
+	if m.width >= splitPaneMinWidth || height < stackedMinHeight {
+		return height
+	}
+	return min(height/2, m.sidebarHeadRows()+max(len(m.filteredItems), 1))
+}
+
+// listRows is how many packages the sidebar shows at once. Drawing and
+// scrolling share it, so the focused row is always on screen.
+func (m Model) listRows() int {
+	rows := m.sidebarHeight() - m.sidebarHeadRows()
+	if len(m.filteredItems) > rows {
+		rows -= counterRows
+	}
+	return max(rows, 1)
+}
+
+// renderSidebarHead is everything above the package list.
+func (m Model) renderSidebarHead(width int) string {
+	head := truncate(m.renderStatsLine(), width) + "\n"
+	if warning := m.renderGapsLine(width); warning != "" {
+		head += warning + "\n"
+	}
+	if m.lookups != "" {
+		head += " " + gapMark() + " " + truncate(m.lookups, width-4) + "\n"
+	}
+	return head + m.renderScopeChips() + "\n\n"
+}
+
+func (m Model) sidebarHeadRows() int {
+	return strings.Count(m.renderSidebarHead(m.widthOrDefault()), "\n")
 }
 
 // renderSidebar produces the left-hand package list with stats line and chips.
-func (m Model) renderSidebar(width, height int) string {
+func (m Model) renderSidebar(width int) string {
 	var b strings.Builder
-
-	stats := m.renderStatsLine()
-	if warning := m.renderGapsLine(width); warning != "" {
-		stats += "\n" + warning
-	}
-	chips := m.renderScopeChips()
-	b.WriteString(stats)
-	b.WriteString("\n")
-	b.WriteString(chips)
-	b.WriteString("\n\n")
-
-	usedRows := strings.Count(stats, "\n") + strings.Count(chips, "\n") + 3
-	listHeight := height - usedRows
-	if listHeight < 3 {
-		listHeight = 3
-	}
+	b.WriteString(m.renderSidebarHead(width))
 
 	if len(m.filteredItems) == 0 {
-		empty := dimStyle.Render(" no packages match.")
-		b.WriteString(empty)
+		b.WriteString(dimStyle.Render(" no packages match."))
 		return b.String()
 	}
 
-	start := m.scrollY
-	end := start + listHeight
-	if end > len(m.filteredItems) {
-		end = len(m.filteredItems)
+	rows := m.listRows()
+	end := min(m.scrollY+rows, len(m.filteredItems))
+	lines := make([]string, 0, rows+counterRows)
+	for i := m.scrollY; i < end; i++ {
+		lines = append(lines, m.renderSidebarRow(m.filteredItems[i], i == m.cursor, width))
 	}
-	for i := start; i < end; i++ {
-		item := m.filteredItems[i]
-		focused := i == m.cursor
-		b.WriteString(m.renderSidebarRow(item, focused, width))
-		b.WriteString("\n")
+	if len(m.filteredItems) > rows {
+		lines = append(lines, "", dimStyle.Render(fmt.Sprintf(" %d/%d", m.cursor+1, len(m.filteredItems))))
 	}
-
-	if len(m.filteredItems) > listHeight {
-		b.WriteString("\n")
-		b.WriteString(dimStyle.Render(fmt.Sprintf(" %d/%d", m.cursor+1, len(m.filteredItems))))
-	}
-
+	b.WriteString(strings.Join(lines, "\n"))
 	return b.String()
 }
 
@@ -161,7 +170,7 @@ func (m Model) renderSidebarRow(item listItem, focused bool, width int) string {
 		prefix = accentStyle.Render("▌")
 	}
 
-	severity := spread.WorstSeverity.String()
+	severity := scanner.SeverityLabel(spread.WorstSeverity, spread.Security)
 	dot := SeverityDot(severity)
 	// Everything but the name takes 22 cells: marker, dot, count, the widest
 	// severity ("critical") and one clear cell before the divider. The rest
@@ -177,11 +186,10 @@ func (m Model) renderSidebarRow(item listItem, focused bool, width int) string {
 	}
 	nameText = padRight(nameText, nameWidth)
 	count := fmt.Sprintf("%6s", formatCount(spread.ProjectCount))
-	tag := strings.ToLower(severity)
 
 	// Internal-ness is already visible in scoped package names and in detail.
 	// Repeating INTERNAL on every row made the list read like a tag cloud.
-	body := fmt.Sprintf("%s %s %s %s  %s", prefix, dot, nameText, count, dimStyle.Render(tag))
+	body := fmt.Sprintf("%s %s %s %s  %s", prefix, dot, nameText, count, dimStyle.Render(severity))
 	return body
 }
 
@@ -197,23 +205,24 @@ func (m Model) renderVerticalRule(height int) string {
 
 // renderStatsLine prints the one-line summary:
 //
-//	~/Sites · 42 projects · 1238 deps · 87 outdated · 4 critical
+//	42 projects · 87 outdated · 4 vulnerable
+//
+// Outdated and vulnerable both count a package once per project using it.
+// Vulnerable means a HIGH or CRITICAL advisory applies.
 //
 // Numbers are default fg; labels and separators are dim.
 func (m Model) renderStatsLine() string {
 	if m.scanResult == nil {
-		return dimStyle.Render(" loading projects…")
+		return dimStyle.Render(" no projects loaded")
 	}
 	outdated := m.stats.PatchCount + m.stats.MinorCount + m.stats.MajorCount + m.stats.CriticalCount
 	sep := dimStyle.Render(" · ")
 	parts := []string{
-		dimStyle.Render(" " + compactHomePath(m.rootDir)),
-		fmt.Sprintf("%s %s", formatCount(m.stats.TotalProjects), dimStyle.Render("projects")),
-		fmt.Sprintf("%s %s", formatCount(m.stats.TotalDeps), dimStyle.Render("deps")),
+		fmt.Sprintf(" %s %s", formatCount(m.stats.TotalProjects), dimStyle.Render(plural(m.stats.TotalProjects, "project", "projects"))),
 		fmt.Sprintf("%s %s", formatCount(outdated), dimStyle.Render("outdated")),
 	}
 	if m.stats.CriticalCount > 0 {
-		parts = append(parts, fmt.Sprintf("%s %s", formatCount(m.stats.CriticalCount), dimStyle.Render("critical")))
+		parts = append(parts, fmt.Sprintf("%s %s", formatCount(m.stats.CriticalCount), dimStyle.Render("vulnerable")))
 	}
 	return strings.Join(parts, sep)
 }
@@ -279,8 +288,6 @@ func (m Model) renderDetail(width, height int) string {
 		return dimStyle.Render(" no data for selection.")
 	}
 
-	var b strings.Builder
-
 	// Header: name → latest, with project/version counts under it.
 	header := " " + focusedTextStyle.Render(spread.Name)
 	if spread.LatestVersion != "" {
@@ -289,38 +296,45 @@ func (m Model) renderDetail(width, height int) string {
 	if spread.IsInternal {
 		header += "  " + dimStyle.Render("internal")
 	}
-	b.WriteString(header)
-	b.WriteString("\n")
-	b.WriteString(dimStyle.Render(fmt.Sprintf(
-		" %d projects · %d versions",
-		spread.ProjectCount,
-		len(spread.VersionSpread),
-	)))
-	b.WriteString("\n\n")
+	lines := []string{
+		header,
+		dimStyle.Render(" " + countLabel(spread.ProjectCount, "project", "projects") +
+			" · " + countLabel(len(spread.VersionSpread), "version", "versions")),
+		"",
+	}
+	lines = append(lines, limitRows(versionRows(spread, width), height-len(lines))...)
 
-	// Version spread, with bar widths relative to the largest bucket.
-	maxBar := width - 48
-	if maxBar < 12 {
-		maxBar = 12
+	// The projects need a blank row, a heading and at least one row.
+	if left := height - len(lines) - 2; left > 0 {
+		projects := detailProjects(spread)
+		lines = append(lines, "", " "+focusedTextStyle.Render("Projects")+
+			dimStyle.Render(fmt.Sprintf(" · %s outdated", formatCount(outdatedDetailCount(projects)))))
+		lines = append(lines, limitRows(m.projectRows(projects, width), left)...)
 	}
-	if maxBar > 28 {
-		maxBar = 28
+	return strings.Join(lines, "\n")
+}
+
+// limitRows fits rows into n lines, using the last one to say how many are
+// hidden.
+func limitRows(rows []string, n int) []string {
+	if len(rows) <= n {
+		return rows
 	}
-	maxProjects := 0
+	shown := max(n-1, 0)
+	return append(rows[:shown:shown], dimStyle.Render(fmt.Sprintf(" …and %d more", len(rows)-shown)))
+}
+
+// versionRows draws the version spread, with bar widths relative to the version
+// most projects use.
+func versionRows(spread *analyzer.PackageSpread, width int) []string {
+	maxBar := min(max(width-48, 12), 28)
+	maxProjects := 1
 	for _, vu := range spread.VersionSpread {
-		if len(vu.Projects) > maxProjects {
-			maxProjects = len(vu.Projects)
-		}
+		maxProjects = max(maxProjects, len(vu.Projects))
 	}
+	rows := make([]string, 0, len(spread.VersionSpread))
 	for _, vu := range spread.VersionSpread {
-		barW := 1
-		if maxProjects > 0 {
-			barW = len(vu.Projects) * maxBar / maxProjects
-			if barW < 1 {
-				barW = 1
-			}
-		}
-		bar := BarChart(barW, vu.Severity > scanner.Current)
+		barWidth := max(len(vu.Projects)*maxBar/maxProjects, 1)
 		source := ""
 		switch vu.Source {
 		case scanner.VersionSourceLockfile:
@@ -328,59 +342,37 @@ func (m Model) renderDetail(width, height int) string {
 		case scanner.VersionSourceManifest:
 			source = dimStyle.Render("RANGE")
 		}
-		row := fmt.Sprintf(
+		rows = append(rows, fmt.Sprintf(
 			" %-10s %s %3d   %s  %s",
 			truncate(vu.Version, 10),
-			padRight(bar, maxBar),
+			padRight(BarChart(barWidth, vu.Severity > scanner.Current), maxBar),
 			len(vu.Projects),
-			SeverityTag(vu.Severity.String()),
+			SeverityTag(scanner.SeverityLabel(vu.Severity, vu.Security)),
 			source,
-		)
-		b.WriteString(row)
-		b.WriteString("\n")
+		))
 	}
+	return rows
+}
 
-	// Projects using the package, sorted by severity then name. They are
-	// chosen in the picker, not here.
-	b.WriteString("\n")
-	projects := m.detailProjects(spread)
-	b.WriteString(" " + focusedTextStyle.Render("Projects"))
-	b.WriteString(dimStyle.Render(fmt.Sprintf(" · %s outdated", formatCount(outdatedDetailCount(projects)))))
-	b.WriteString("\n")
-
-	maxRows := height - strings.Count(b.String(), "\n") - 2
-	if maxRows < 3 {
-		maxRows = 3
-	}
-	projectNameWidth := width - 30
-	if projectNameWidth < 18 {
-		projectNameWidth = 18
-	}
-	if projectNameWidth > 36 {
-		projectNameWidth = 36
-	}
-	for i, p := range projects {
-		if i >= maxRows {
-			b.WriteString(dimStyle.Render(fmt.Sprintf(" …and %d more", len(projects)-i)))
-			b.WriteString("\n")
-			break
-		}
+// projectRows lists the projects using the package. They are chosen in the
+// picker, not here.
+func (m Model) projectRows(projects []detailProject, width int) []string {
+	nameWidth := min(max(width-30, 18), 36)
+	rows := make([]string, 0, len(projects))
+	for _, p := range projects {
 		mark := " "
 		if m.hasGap(p.project) {
 			mark = gapMark()
 		}
-		row := fmt.Sprintf(
+		rows = append(rows, fmt.Sprintf(
 			" %s %s %-10s %s",
 			mark,
-			padRight(truncate(p.project, projectNameWidth), projectNameWidth),
+			padRight(truncate(p.project, nameWidth), nameWidth),
 			truncate(p.version, 10),
-			SeverityTag(p.severity.String()),
-		)
-		b.WriteString(row)
-		b.WriteString("\n")
+			SeverityTag(scanner.SeverityLabel(p.severity, p.security)),
+		))
 	}
-
-	return b.String()
+	return rows
 }
 
 func compactHomePath(path string) string {
@@ -421,10 +413,12 @@ type detailProject struct {
 	project  string
 	version  string
 	severity scanner.UpdateSeverity
+	security string
 	outdated bool
 }
 
-func (m Model) detailProjects(spread *analyzer.PackageSpread) []detailProject {
+// detailProjects lists the projects using a package, worst severity first.
+func detailProjects(spread *analyzer.PackageSpread) []detailProject {
 	var rows []detailProject
 	for _, vu := range spread.VersionSpread {
 		for _, project := range vu.Projects {
@@ -432,6 +426,7 @@ func (m Model) detailProjects(spread *analyzer.PackageSpread) []detailProject {
 				project:  project,
 				version:  vu.Version,
 				severity: vu.Severity,
+				security: vu.Security,
 				outdated: vu.Severity > scanner.Current,
 			})
 		}
@@ -468,18 +463,9 @@ func (m Model) spreadByName(name string) *analyzer.PackageSpread {
 	return nil
 }
 
-// truncate trims s to fit n cells, appending an ellipsis if truncated.
+// truncate trims s to n cells, ending it with an ellipsis if anything was cut.
 func truncate(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	if len(s) <= n {
-		return s
-	}
-	if n <= 1 {
-		return "…"
-	}
-	return s[:n-1] + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
 // padRight pads visible string s to width n. Lipgloss-rendered strings carry

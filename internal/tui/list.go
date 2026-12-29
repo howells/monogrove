@@ -65,17 +65,13 @@ func (m *Model) buildFilteredItems() {
 // ensureVisible adjusts scrollY so the cursor is visible in the workspace
 // sidebar viewport.
 func (m *Model) ensureVisible() {
-	viewportHeight := m.workspaceContentHeight() - 4
-	if viewportHeight < 1 {
-		viewportHeight = 10
-	}
+	viewportHeight := m.listRows()
 	if m.cursor < m.scrollY {
 		m.scrollY = m.cursor
 	}
 	if m.cursor >= m.scrollY+viewportHeight {
 		m.scrollY = m.cursor - viewportHeight + 1
 	}
-	if m.scrollY < 0 {
-		m.scrollY = 0
-	}
+	// A taller window should show more rows, not blank space after the last one.
+	m.scrollY = max(0, min(m.scrollY, len(m.filteredItems)-viewportHeight))
 }

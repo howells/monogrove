@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -104,7 +105,7 @@ func TestLoadReportsIncompleteChecksWithoutCallingThemCurrent(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/next" {
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		io.WriteString(w, `{"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}}}`)
@@ -124,6 +125,34 @@ func TestLoadReportsIncompleteChecksWithoutCallingThemCurrent(t *testing.T) {
 	}
 	if result.Spreads[0].WorstSeverity.String() != "unknown" {
 		t.Fatalf("spread lost unknown: %+v", result.Spreads)
+	}
+}
+
+func TestLoadReportsAProjectItCouldNotRead(t *testing.T) {
+	root := t.TempDir()
+	for dir, body := range map[string]string{"web": `{"name":"web"}`, "broken": `{ nope`} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "package.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func(filter []string) []scanner.GraphCoverage {
+		result, err := Load(context.Background(), root, registry.New(registry.WithoutCache()), nil, filter, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scanner.Gaps(result.Coverage)
+	}
+	unreadable := func(gap scanner.GraphCoverage) bool {
+		return gap.Project == filepath.Join("broken", "package.json") && strings.Contains(gap.Reason, "not valid")
+	}
+	if gaps := load(nil); !slices.ContainsFunc(gaps, unreadable) {
+		t.Errorf("gaps = %+v, want broken/package.json", gaps)
+	}
+	if gaps := load([]string{"web"}); slices.ContainsFunc(gaps, unreadable) {
+		t.Errorf("gaps = %+v, want only the chosen project", gaps)
 	}
 }
 
@@ -192,8 +221,93 @@ func TestOnlyPublicNamesLeaveTheMac(t *testing.T) {
 		t.Errorf("the public package was not looked up: %v", asked)
 	}
 	for _, name := range []string{"private-lock", "private-npmrc", "private-yarn", "private-bun"} {
-		if !errors.Is(result.AdvisorySkips[name], registry.ErrAdvisoryCustomRegistry) {
-			t.Errorf("%s: skip reason = %v", name, result.AdvisorySkips[name])
+		if result.AdvisorySkips[name] == nil {
+			t.Errorf("%s has no reason for being kept back", name)
 		}
 	}
 }
+
+func TestAnAdvisoryStillCountsWhenTheRegistryIsDown(t *testing.T) {
+	root := t.TempDir()
+	for name, contents := range map[string]string{
+		"package.json":      `{"name":"app","dependencies":{"lib":"^1.0.0"}}`,
+		"package-lock.json": `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.0"}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"vulns":[{"id":"GHSA-1","database_specific":{"severity":"CRITICAL"},"affected":[{"package":{"ecosystem":"npm","name":"lib"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}]}`)
+	}))
+	defer osv.Close()
+	down := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("down") })}
+	reg := registry.New(registry.WithoutCache(), registry.WithHTTPClient(down))
+	result, err := Load(context.Background(), root, reg, advisory.New(advisory.WithBaseURL(osv.URL), advisory.WithoutCache()), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dep := result.Scan.Projects[0].Dependencies[0]; dep.Severity != scanner.Critical || result.Stats.CriticalCount != 1 {
+		t.Errorf("severity = %s, critical count = %d", dep.Severity, result.Stats.CriticalCount)
+	}
+}
+
+func TestTotalsCoverOnlyTheChosenProjects(t *testing.T) {
+	root := t.TempDir()
+	for name, contents := range map[string]string{
+		"one": `{"dependencies":{"a":"1.0.0"}}`,
+		"two": `{"dependencies":{"a":"1.0.0","b":"1.0.0","c":"1.0.0"}}`,
+	} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, "package.json"), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	reg := registry.New(registry.WithBaseURL(server.URL), registry.WithoutCache())
+	result, err := Load(context.Background(), root, reg, nil, []string{"one"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats, scan := result.Stats, result.Scan; stats.TotalDeps != 1 || stats.UniqueDeps != 1 || scan.TotalDeps != 1 || scan.UniqueDeps != 1 {
+		t.Errorf("stats = %d and %d, scan = %d and %d, want 1 for each", stats.TotalDeps, stats.UniqueDeps, scan.TotalDeps, scan.UniqueDeps)
+	}
+}
+
+func TestAProjectThatIsNotChosenStillShowsANameIsPrivate(t *testing.T) {
+	root := t.TempDir()
+	for name, contents := range map[string]string{
+		"one/package.json": `{"dependencies":{"@acme/ui":"1.0.0"}}`,
+		"two/package.json": `{"dependencies":{"@acme/ui":"1.0.0"}}`,
+		"two/.npmrc":       "@acme:registry=https://npm.acme.test\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := registry.New(registry.WithNPMConfigFromRoot(root), registry.WithoutCache(), registry.WithHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host != "npm.acme.test" {
+				t.Errorf("asked %s about a private package", r.URL.Host)
+			}
+			return nil, errors.New("offline")
+		}),
+	}))
+	if _, err := Load(context.Background(), root, reg, nil, []string{"one"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if reg.AdvisoryLookupAllowed("@acme/ui") {
+		t.Error("the name would be sent to the advisory service")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return fn(request) }

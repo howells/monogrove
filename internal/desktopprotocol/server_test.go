@@ -532,3 +532,34 @@ func TestServerSerializesEventsAndResponses(t *testing.T) {
 		t.Fatalf("frames = %d, want %d", len(envelopes), requests*2)
 	}
 }
+
+type closedWriter struct{}
+
+func (closedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestServerStopsWhenItCannotAnswer(t *testing.T) {
+	handler := handlerFunc(func(context.Context, Request, EventEmitter) (any, error) { return EmptyParams{}, nil })
+	input, app := io.Pipe() // stays open, so only the failed write can end Serve
+	defer app.Close()
+	done := make(chan error, 1)
+	go func() { done <- NewServer(handler, input, closedWriter{}, io.Discard).Serve(t.Context()) }()
+	if _, err := io.WriteString(app, `{"id":"a","method":"bootstrap"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("Serve returned %v, want the write error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve kept running with nobody listening")
+	}
+}
+
+func TestAdvisoryPermissionMustSayWhetherItIsAllowed(t *testing.T) {
+	for _, params := range []string{`{"package":"lib"}`, `{"package":"lib","allowed":null}`} {
+		if _, err := decodeRequest([]byte(`{"id":"a","method":"setAdvisoryPermission","params":` + params + `}`)); err == nil {
+			t.Errorf("accepted %s", params)
+		}
+	}
+}

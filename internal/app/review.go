@@ -34,7 +34,7 @@ func BuildFindings(graph scanner.DependencyGraph, data map[string][]advisory.Adv
 		i, seen := index[key]
 		if !seen {
 			i = -1
-			if affecting := advisoriesAffecting(data[node.Name], node.Version); len(affecting) > 0 {
+			if affecting := advisory.Affecting(data[node.Name], node.Version); len(affecting) > 0 {
 				i = len(findings)
 				findings = append(findings, Finding{
 					Package:    node.Name,
@@ -61,19 +61,6 @@ func BuildFindings(graph scanner.DependencyGraph, data map[string][]advisory.Adv
 	return findings
 }
 
-func advisoriesAffecting(advisories []advisory.Advisory, version string) []advisory.Advisory {
-	affecting := []advisory.Advisory{}
-	for _, adv := range advisories {
-		if adv.Affects(version) {
-			affecting = append(affecting, adv)
-		}
-	}
-	sort.SliceStable(affecting, func(i, j int) bool {
-		return affecting[i].Severity.Rank() > affecting[j].Severity.Rank()
-	})
-	return affecting
-}
-
 // versionsClearing lists the later stable versions, in order, that leave a
 // package with no known problem. A fix for one advisory can have another, so
 // each is followed to the fix for that. When the advisories name no usable fix,
@@ -83,13 +70,13 @@ func versionsClearing(known []advisory.Advisory, published *registry.PackageInfo
 	seen := map[string]bool{}
 	var follow func(version string)
 	follow = func(version string) {
-		for _, adv := range advisoriesAffecting(known, version) {
+		for _, adv := range advisory.Affecting(known, version) {
 			for _, fixed := range adv.FixedIn {
 				if seen[fixed] {
 					continue
 				}
 				seen[fixed] = true
-				if len(advisoriesAffecting(known, fixed)) > 0 {
+				if len(advisory.Affecting(known, fixed)) > 0 {
 					follow(fixed)
 				} else if laterStable(fixed, installed) {
 					clearing = append(clearing, fixed)
@@ -102,7 +89,7 @@ func versionsClearing(known []advisory.Advisory, published *registry.PackageInfo
 		majors := map[string]bool{}
 		for _, version := range published.Versions { // in order
 			major := semver.Major("v" + version)
-			if !majors[major] && laterStable(version, installed) && len(advisoriesAffecting(known, version)) == 0 {
+			if !majors[major] && laterStable(version, installed) && len(advisory.Affecting(known, version)) == 0 {
 				majors[major] = true
 				clearing = append(clearing, version)
 			}

@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -96,9 +97,12 @@ func hasLockfile(root string, manager PackageManager) bool {
 }
 
 type graphPackage struct {
-	Name                 string            `json:"name" yaml:"name"`
-	Version              string            `json:"version" yaml:"version"`
-	Resolved             string            `json:"resolved" yaml:"resolved"`
+	Name       string `json:"name" yaml:"name"`
+	Version    string `json:"version" yaml:"version"`
+	Resolved   string `json:"resolved" yaml:"resolved"`
+	Resolution struct {
+		Tarball string `yaml:"tarball"`
+	} `json:"-" yaml:"resolution"` // where pnpm got it, when npm's usual address won't do
 	Link                 bool              `json:"link" yaml:"link"`
 	Dependencies         map[string]string `json:"dependencies" yaml:"dependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies" yaml:"optionalDependencies"`
@@ -109,7 +113,7 @@ type graphLock struct {
 	LockfileVersion any                     `json:"lockfileVersion" yaml:"lockfileVersion"`
 	Packages        map[string]graphPackage `json:"packages" yaml:"packages"`
 	Snapshots       map[string]graphPackage `yaml:"snapshots"`
-	Importers       map[string]pnpmImporter `yaml:"importers"`
+	Importers       map[string]pnpmImporter `json:"-" yaml:"-"`
 }
 
 // ResolvedGraph reads each shared lock once. Unsupported or missing formats
@@ -163,6 +167,14 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 		if rel == "." && layout == NPM {
 			rel = ""
 		}
+		// A lockfile older than package.json can be missing some of what it asks for.
+		// Peers are left out, because not every package manager installs them.
+		declared := map[string]string{}
+		for _, dep := range project.Dependencies {
+			if !dep.Unpublished && dep.Kind != Peer {
+				declared[dep.Name] = dep.Range
+			}
+		}
 		gaps := 0
 		outside := map[string]bool{}
 		following := map[string]bool{}
@@ -191,10 +203,10 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 			}
 			return false
 		}
-		var visit func(string, string, []string)
-		visit = func(key, name string, route []string) {
+		var visit func(key, name, wanted string, route []string)
+		visit = func(key, name, wanted string, route []string) {
 			entry, ok := lock.Packages[key]
-			if layout == PNPM && len(lock.Snapshots) > 0 {
+			if layout == PNPM && lock.Snapshots != nil {
 				entry, ok = lock.Snapshots[key]
 			}
 			if !ok {
@@ -211,7 +223,7 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 					return
 				}
 				following[key] = true
-				visit(target, name, route)
+				visit(target, name, wanted, route)
 				delete(following, key)
 				return
 			}
@@ -231,7 +243,12 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 				name = entry.Name
 			}
 			step := name
-			version, registry := publishedVersion(layout, key, name, entry)
+			if layout == PNPM && entry.Resolved == "" {
+				// Peers are part of a snapshot's key, but not of its package's.
+				described, _, _ := strings.Cut(key, "(")
+				entry.Resolved = cmp.Or(entry.Resolution.Tarball, lock.Packages[described].Resolution.Tarball)
+			}
+			version, registry := publishedVersion(layout, key, name, wanted, entry)
 			if version != "" {
 				step += "@" + version
 			}
@@ -258,6 +275,13 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 			if !(strings.HasPrefix(version, "9") || strings.HasPrefix(version, "6") || strings.HasPrefix(version, "5")) {
 				gaps++
 			} else {
+				if imp, ok := lock.Importers[rel]; ok {
+					for name := range declared {
+						if !imp.has(name) {
+							gaps++
+						}
+					}
+				}
 				var visitImporter func(string, []string)
 				visitImporter = func(importer string, route []string) {
 					imp, ok := lock.Importers[importer]
@@ -284,7 +308,7 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 									continue
 								}
 								real, _ := pnpmIdentity(key)
-								visit(key, real, route)
+								visit(key, real, ref, route)
 							}
 						}
 					})
@@ -299,6 +323,12 @@ func ResolvedGraph(projects []Project) DependencyGraph {
 				walkEdges(lock, NPM, rel, importer.DevDependencies, false, nil, visit, &gaps)
 				walkEdges(lock, NPM, rel, importer.OptionalDependencies, true, nil, visit, &gaps)
 				walkEdges(lock, NPM, rel, importer.PeerDependencies, true, nil, visit, &gaps)
+				for _, listed := range []map[string]string{importer.Dependencies, importer.DevDependencies, importer.OptionalDependencies} {
+					for name := range listed {
+						delete(declared, name)
+					}
+				}
+				walkEdges(lock, NPM, rel, declared, false, nil, visit, &gaps)
 			})
 		} else {
 			gaps++
@@ -347,7 +377,7 @@ func sortedKeys[T any](m map[string]T) []string {
 	sort.Strings(keys)
 	return keys
 }
-func walkEdges(lock *graphLock, pm PackageManager, parent string, deps map[string]string, optional bool, route []string, visit func(string, string, []string), gaps *int) {
+func walkEdges(lock *graphLock, pm PackageManager, parent string, deps map[string]string, optional bool, route []string, visit func(key, name, wanted string, route []string), gaps *int) {
 	for _, name := range sortedKeys(deps) {
 		key := ""
 		if pm == PNPM {
@@ -379,7 +409,7 @@ func walkEdges(lock *graphLock, pm PackageManager, parent string, deps map[strin
 		if pm == PNPM {
 			real, _ = pnpmIdentity(key)
 		}
-		visit(key, real, route)
+		visit(key, real, deps[name], route)
 	}
 }
 
@@ -389,8 +419,10 @@ func pnpmMainDocument(lock []byte) []byte {
 	if !bytes.HasPrefix(lock, []byte("---\n")) {
 		return lock
 	}
-	_, main, _ := bytes.Cut(lock, []byte("\n---\n"))
-	return main
+	if _, main, ok := bytes.Cut(lock, []byte("\n---\n")); ok {
+		return main
+	}
+	return lock
 }
 
 // pnpmKeyParts is name@version since v6 and name/version before it. What
@@ -408,7 +440,7 @@ func pnpmIdentity(key string) (name, version string) {
 }
 func pnpmKey(lock *graphLock, name, ref string) string {
 	entries := lock.Packages
-	if len(lock.Snapshots) > 0 {
+	if lock.Snapshots != nil {
 		entries = lock.Snapshots
 	}
 	ref = strings.TrimPrefix(ref, "npm:")

@@ -29,6 +29,8 @@ monogrove update zod --all --dry-run       # preview the commands
 
 Updating needs the plan from a dry run, so nothing runs that you haven't seen. Run `monogrove help` for the rest.
 
+The command line and terminal app also build on Linux: `go install github.com/howells/monogrove/cmd/monogrove@latest`. Windows isn't supported.
+
 ## Privacy
 
 Monogrove has no account and no analytics in the app. It sends package names to the registries your projects use and, for public packages, to OSV.dev for security checks. Private package names aren't sent to OSV.dev unless you allow it. The [privacy page](https://monogrove.com/privacy) lists every request.

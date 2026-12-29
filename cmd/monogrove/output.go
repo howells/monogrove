@@ -6,13 +6,13 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/howells/monogrove/internal/analyzer"
 	"github.com/howells/monogrove/internal/scanner"
-	"github.com/howells/monogrove/internal/updater"
 )
 
 type outputOptions struct {
@@ -22,27 +22,155 @@ type outputOptions struct {
 	limit  int
 }
 
+// withNonTTYJSON turns on JSON when stdout isn't a terminal.
 func withNonTTYJSON(opts outputOptions) outputOptions {
-	if opts.json || opts.ndjson {
-		return opts
-	}
-	info, err := os.Stdout.Stat()
-	if err != nil {
-		return opts
-	}
-	if info.Mode()&os.ModeCharDevice == 0 {
-		opts.json = true
-	}
+	opts.json = opts.json || !isTerminal(os.Stdout)
 	return opts
 }
 
-type cliErrorResponse struct {
-	Error cliErrorBody `json:"error"`
+// errorOptions says how to report an error in arguments that couldn't be parsed.
+func errorOptions(args []string) outputOptions {
+	return withNonTTYJSON(outputOptions{json: slices.Contains(args, "--json") || slices.Contains(args, "--ndjson")})
 }
 
-type cliErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+// exitWithUsage reports a command that was called wrongly.
+func exitWithUsage(message string, opts outputOptions) {
+	exitWithCode("invalid_request", message, opts)
+}
+
+func exitOnUsageError(err error, opts outputOptions) {
+	if err != nil {
+		exitWithUsage(err.Error(), opts)
+	}
+}
+
+// exitOnError reports a command that was called correctly but failed.
+func exitOnError(err error, opts outputOptions) {
+	if err != nil {
+		exitWithCode("failed", err.Error(), opts)
+	}
+}
+
+func exitWithCode(code, message string, opts outputOptions) {
+	if opts.json {
+		response := map[string]any{"error": map[string]string{"code": code, "message": message}}
+		_ = writeJSON(os.Stderr, response, outputOptions{json: true}) // nowhere left to report a failure
+	} else {
+		fmt.Fprintf(os.Stderr, "Error: %s\n", message)
+	}
+	os.Exit(1)
+}
+
+// splitFlags turns `--flag=value` into `--flag value`, so each flag is read in
+// one way.
+func splitFlags(args []string) []string {
+	var split []string
+	for _, arg := range args {
+		if name, value, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(arg, "--") {
+			split = append(split, name, value)
+		} else {
+			split = append(split, arg)
+		}
+	}
+	return split
+}
+
+// flagValue returns the value that follows the flag at the front of args. None of
+// the values can start with two dashes, so that means the value was left out.
+func flagValue(args []string) (string, error) {
+	if len(args) < 2 || strings.HasPrefix(args[1], "--") {
+		return "", fmt.Errorf("%s requires a value", args[0])
+	}
+	return args[1], nil
+}
+
+// takeFlag reads an output flag from the front of args and returns how many
+// arguments it used: none when args starts with something else.
+func (o *outputOptions) takeFlag(args []string) (int, error) {
+	switch args[0] {
+	case "--json":
+		o.json = true
+		return 1, nil
+	case "--ndjson":
+		o.json, o.ndjson = true, true
+		return 1, nil
+	case "--fields":
+		value, err := flagValue(args)
+		o.fields = splitCSV(value)
+		return 2, err
+	case "--limit":
+		value, err := flagValue(args)
+		if err != nil {
+			return 0, err
+		}
+		o.limit, err = strconv.Atoi(value)
+		if err != nil || o.limit < 0 {
+			return 0, fmt.Errorf("--limit must be a non-negative integer")
+		}
+		return 2, nil
+	}
+	return 0, nil
+}
+
+// parseOutputOptions reads the output flags and returns the other arguments.
+func parseOutputOptions(args []string) (outputOptions, []string, error) {
+	var opts outputOptions
+	var rest []string
+	args = splitFlags(args)
+	for len(args) > 0 {
+		used, err := opts.takeFlag(args)
+		if err != nil {
+			return opts, rest, err
+		}
+		if used == 0 {
+			rest = append(rest, args[0])
+			used = 1
+		}
+		args = args[used:]
+	}
+	return opts, rest, nil
+}
+
+// readArguments parses a command that takes only output flags, and exits unless
+// it got the right number of arguments. result is the type the command writes.
+func readArguments(args []string, count int, usage string, result any) (outputOptions, []string) {
+	opts, rest, err := parseOutputOptions(args)
+	exitOnUsageError(err, errorOptions(args))
+	opts = withNonTTYJSON(opts)
+	exitOnUsageError(checkArguments(rest, count, usage), opts)
+	exitOnUsageError(checkFields(result, opts.fields), opts)
+	return opts, rest
+}
+
+func checkArguments(args []string, count int, usage string) error {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return fmt.Errorf("unknown option %q; usage: %s", arg, usage)
+		}
+	}
+	if len(args) != count {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	return nil
+}
+
+// checkFields returns an error if a --fields name isn't in the JSON for result.
+// It looks at the type, so a mistake is caught before any work is done.
+func checkFields(result any, fields []string) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	var known []string
+	for t, i := reflect.TypeOf(result), 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		known = append(known, name)
+	}
+	for _, field := range fields {
+		if !slices.Contains(known, field) {
+			return fmt.Errorf("unknown field %q; choose from %s", field, strings.Join(known, ", "))
+		}
+	}
+	return nil
 }
 
 type scanResponse struct {
@@ -52,6 +180,8 @@ type scanResponse struct {
 	UniqueDeps    int               `json:"uniqueDependencies"`
 	ScanTimeMs    int64             `json:"scanTimeMs"`
 	Projects      []projectResponse `json:"projects"`
+
+	Skipped []scanner.SkippedManifest `json:"skipped,omitempty"`
 }
 
 type projectResponse struct {
@@ -102,113 +232,6 @@ type versionUsageResponse struct {
 	Severity string   `json:"severity"`
 }
 
-type updatePlanResponse struct {
-	Package  string                  `json:"package"`
-	DryRun   bool                    `json:"dryRun"`
-	Count    int                     `json:"count"`
-	Projects []updateProjectResponse `json:"projects"`
-}
-
-type updateProjectResponse struct {
-	Project        string `json:"project"`
-	Path           string `json:"path,omitempty"`
-	PackageManager string `json:"packageManager"`
-	OldVersion     string `json:"oldVersion"`
-	NewVersion     string `json:"newVersion"`
-	Severity       string `json:"severity"`
-	Command        string `json:"command"`
-	Success        bool   `json:"success,omitempty"`
-	Error          string `json:"error,omitempty"`
-}
-
-type commandSchemaResponse struct {
-	Name        string                 `json:"name"`
-	Version     string                 `json:"version"`
-	Description string                 `json:"description"`
-	GlobalFlags []commandFlag          `json:"globalFlags,omitempty"`
-	Commands    []commandSchemaCommand `json:"commands"`
-	Safety      commandSchemaSafety    `json:"safety"`
-	Output      commandSchemaOutput    `json:"output"`
-}
-
-type commandSchemaCommand struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Arguments   []commandArgument `json:"arguments,omitempty"`
-	Flags       []commandFlag     `json:"flags,omitempty"`
-	Mutates     bool              `json:"mutates"`
-}
-
-type commandArgument struct {
-	Name     string `json:"name"`
-	Required bool   `json:"required"`
-}
-
-type commandFlag struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
-
-type commandSchemaSafety struct {
-	MutationsRequireYes bool   `json:"mutationsRequireYes"`
-	DryRunSupported     bool   `json:"dryRunSupported"`
-	InputValidation     string `json:"inputValidation"`
-}
-
-type commandSchemaOutput struct {
-	Formats []string `json:"formats"`
-	Fields  bool     `json:"fields"`
-	Limit   bool     `json:"limit"`
-}
-
-func parseOutputOptions(args []string) (outputOptions, []string, error) {
-	var opts outputOptions
-	var rest []string
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--json":
-			opts.json = true
-		case arg == "--ndjson":
-			opts.ndjson = true
-		case arg == "--fields":
-			if i+1 >= len(args) {
-				return opts, rest, fmt.Errorf("--fields requires a comma-separated value")
-			}
-			i++
-			opts.fields = splitCSV(args[i])
-		case strings.HasPrefix(arg, "--fields="):
-			opts.fields = splitCSV(strings.TrimPrefix(arg, "--fields="))
-		case arg == "--limit":
-			if i+1 >= len(args) {
-				return opts, rest, fmt.Errorf("--limit requires a number")
-			}
-			i++
-			limit, err := strconv.Atoi(args[i])
-			if err != nil || limit < 0 {
-				return opts, rest, fmt.Errorf("--limit must be a non-negative integer")
-			}
-			opts.limit = limit
-		case strings.HasPrefix(arg, "--limit="):
-			limit, err := strconv.Atoi(strings.TrimPrefix(arg, "--limit="))
-			if err != nil || limit < 0 {
-				return opts, rest, fmt.Errorf("--limit must be a non-negative integer")
-			}
-			opts.limit = limit
-		default:
-			rest = append(rest, arg)
-		}
-	}
-
-	if opts.ndjson {
-		opts.json = true
-	}
-
-	return opts, rest, nil
-}
-
 func splitCSV(value string) []string {
 	var fields []string
 	for _, field := range strings.Split(value, ",") {
@@ -224,12 +247,13 @@ func writeJSON(w io.Writer, value any, opts outputOptions) error {
 	value = applyLimit(value, opts.limit)
 	value = applyFields(value, opts.fields)
 
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
 	if opts.ndjson {
 		items, ok := asSlice(value)
 		if !ok {
 			items = []any{value}
 		}
-		enc := json.NewEncoder(w)
 		for _, item := range items {
 			if err := enc.Encode(item); err != nil {
 				return err
@@ -238,15 +262,8 @@ func writeJSON(w io.Writer, value any, opts outputOptions) error {
 		return nil
 	}
 
-	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(value)
-}
-
-func writeErrorJSON(w io.Writer, code, message string) {
-	_ = writeJSON(w, cliErrorResponse{
-		Error: cliErrorBody{Code: code, Message: message},
-	}, outputOptions{json: true})
 }
 
 func applyLimit(value any, limit int) any {
@@ -351,6 +368,7 @@ func newScanResponse(result *scanner.ScanResult) scanResponse {
 		UniqueDeps:    result.UniqueDeps,
 		ScanTimeMs:    result.ScanTimeMs,
 		Projects:      projects,
+		Skipped:       result.Skipped,
 	}
 }
 
@@ -371,7 +389,7 @@ func newCheckResponse(project scanner.Project) checkResponse {
 	}
 
 	deps := make([]dependencyResponse, 0, len(project.Dependencies))
-	for _, dep := range project.Dependencies {
+	for _, dep := range bySeverity(project.Dependencies) {
 		deps = append(deps, dependencyResponse{
 			Name:          dep.Name,
 			RegistryCheck: dep.RegistryCheck, AdvisoryCheck: dep.AdvisoryCheck, Drift: dep.Drift.String(), SecuritySeverity: dep.SecuritySeverity, Advisories: dep.Advisories,
@@ -384,13 +402,6 @@ func newCheckResponse(project scanner.Project) checkResponse {
 			IsInternal: dep.IsInternal,
 		})
 	}
-	sort.Slice(deps, func(i, j int) bool {
-		if deps[i].Severity != deps[j].Severity {
-			return deps[i].Severity > deps[j].Severity
-		}
-		return deps[i].Name < deps[j].Name
-	})
-
 	return checkResponse{
 		Project:      projectSummary(project),
 		Health:       health,
@@ -421,68 +432,4 @@ func newPackageSpreadResponses(spreads []analyzer.PackageSpread) []packageSpread
 		})
 	}
 	return out
-}
-
-func newUpdateProjectResponse(project scanner.Project, dep scanner.Dependency, command updater.Command) updateProjectResponse {
-	return updateProjectResponse{
-		Project:        project.Name,
-		Path:           project.Path,
-		PackageManager: project.PackageManager.String(),
-		OldVersion:     dep.Current,
-		NewVersion:     dep.Latest,
-		Severity:       dep.Severity.String(),
-		Command:        command.String(),
-	}
-}
-
-func schemaResponse() commandSchemaResponse {
-	outputFlags := []commandFlag{
-		{Name: "--json", Type: "boolean", Description: "Output JSON."},
-		{Name: "--ndjson", Type: "boolean", Description: "Output newline-delimited JSON for lists."},
-		{Name: "--fields", Type: "csv", Description: "Return only the listed top-level fields."},
-		{Name: "--limit", Type: "integer", Description: "Limit list fields or list outputs."},
-	}
-	return commandSchemaResponse{
-		Name:        "monogrove",
-		Version:     version,
-		Description: "Find and update outdated and vulnerable npm packages across your projects.",
-		GlobalFlags: []commandFlag{
-			{Name: "--root", Type: "string", Description: "Projects folder to scan (overrides saved setting and MONOGROVE_ROOT)."},
-		},
-		Commands: []commandSchemaCommand{
-			{Name: "review", Description: "Security findings, release notes and lockfile coverage.", Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--refresh", Type: "boolean", Description: "Ignore cached registry and security results."})},
-			{Name: "investigate", Description: "Print a read-only upgrade investigation prompt for selected projects; runs nothing.", Arguments: []commandArgument{{Name: "package", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "One to ten selected projects."})},
-			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
-			{Name: "advisory-permission", Description: "Allow or revoke public OSV.dev security lookups for one package on its registry.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "allow|revoke", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this security lookup permission."})},
-			{Name: "scan", Description: "Scan projects under the configured folder.", Flags: outputFlags},
-			{Name: "outdated", Description: "List outdated packages across projects.", Flags: outputFlags},
-			{Name: "check", Description: "Show dependency status for one project.", Arguments: []commandArgument{{Name: "project", Required: true}}, Flags: outputFlags},
-			{Name: "internal", Description: "Show packages your own projects publish.", Flags: outputFlags},
-			{Name: "update", Description: "Update or dry-run one package across selected projects.", Arguments: []commandArgument{{Name: "package", Required: false}}, Mutates: true, Flags: []commandFlag{
-				{Name: "--plan", Type: "string", Description: "Run the reviewed plan ID with --yes and the same projects and strategy."},
-				{Name: "--strategy", Type: "string", Description: "security, currentRange, nextMajor or latest."},
-				{Name: "--dry-run", Type: "boolean", Description: "Preview commands without changing projects."},
-				{Name: "--yes", Type: "boolean", Description: "Required to run updates."},
-				{Name: "--all", Type: "boolean", Description: "Include every outdated project for this package."},
-				{Name: "--projects", Type: "csv", Description: "Include only these comma-separated projects."},
-				{Name: "--payload-json", Type: "json", Description: "Raw update payload: {\"package\":\"typescript\",\"projects\":[\"motif\"],\"dryRun\":true}."},
-				{Name: "--payload-stdin", Type: "boolean", Description: "Read the raw update payload JSON object from stdin."},
-				{Name: "--json", Type: "boolean", Description: "Output JSON."},
-				{Name: "--ndjson", Type: "boolean", Description: "Output newline-delimited JSON results."},
-				{Name: "--fields", Type: "csv", Description: "Return only the listed top-level fields."},
-				{Name: "--limit", Type: "integer", Description: "Limit planned/result projects."},
-			}},
-			{Name: "schema", Description: "Describe commands, arguments, and flags as JSON."},
-		},
-		Safety: commandSchemaSafety{
-			MutationsRequireYes: true,
-			DryRunSupported:     true,
-			InputValidation:     "npm package names reject control characters, path traversal, query fragments, and shell-style arguments",
-		},
-		Output: commandSchemaOutput{
-			Formats: []string{"human", "json", "ndjson"},
-			Fields:  true,
-			Limit:   true,
-		},
-	}
 }

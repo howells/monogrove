@@ -2,11 +2,12 @@ package desktop
 
 import (
 	"context"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/scanner"
 	"os"
 	"path/filepath"
 	"testing"
+
+	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/scanner"
 )
 
 func TestReviewedPlanSurvivesNewServiceAndRejectsChangedSelection(t *testing.T) {

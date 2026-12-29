@@ -2,14 +2,15 @@ package desktop
 
 import (
 	"context"
-	"github.com/howells/monogrove/internal/advisory"
-	groveapp "github.com/howells/monogrove/internal/app"
-	"github.com/howells/monogrove/internal/registry"
-	"github.com/howells/monogrove/internal/scanner"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/howells/monogrove/internal/advisory"
+	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/registry"
+	"github.com/howells/monogrove/internal/scanner"
 )
 
 func TestSecurityPlanChoosesSmallestVersionFixingAllAdvisories(t *testing.T) {

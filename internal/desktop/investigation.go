@@ -23,7 +23,8 @@ type Investigation struct {
 	Directory string `json:"directory"`
 }
 
-func (s *Service) Investigate(ctx context.Context, req InvestigationRequest) (*Investigation, error) {
+func (s *Service) Investigate(ctx context.Context, req InvestigationRequest) (_ *Investigation, err error) {
+	defer func() { err = explained(err) }()
 	if err := updater.ValidatePackageName(req.Package); err != nil {
 		return nil, err
 	}
@@ -132,7 +133,8 @@ func containsString(items []string, want string) bool {
 	return false
 }
 
-func (s *Service) DeferRelease(ctx context.Context, name, version string, projects []string, deferred bool) error {
+func (s *Service) DeferRelease(ctx context.Context, name, version string, projects []string, deferred bool) (err error) {
+	defer func() { err = explained(err) }()
 	if err := updater.ValidatePackageName(name); err != nil {
 		return err
 	}

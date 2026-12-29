@@ -13,7 +13,7 @@ import (
 //	accent — selection, active scope, dialog border, histogram
 //	muted  — secondary text, separators, help bar
 //	green  — ready, current, and patch
-//	amber  — minor and major
+//	amber  — minor, major and high
 //	red    — critical and errors
 //
 // Everything else uses the terminal's default foreground. Color comes from
@@ -130,6 +130,7 @@ var (
 //	patch    → green ●
 //	minor    → amber ▲
 //	major    → amber ●
+//	high     → amber ◆
 //	critical → red ◆
 func SeverityDot(severity string) string {
 	switch severity {
@@ -139,6 +140,8 @@ func SeverityDot(severity string) string {
 		return dotAmber.Render("▲")
 	case "major":
 		return dotAmber.Render("●")
+	case "high":
+		return dotAmber.Render("◆")
 	case "critical":
 		return dotRed.Render("◆")
 	case "current":

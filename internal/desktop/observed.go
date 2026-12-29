@@ -1,14 +1,15 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"sort"
 
+	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/cache"
-	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
 )
 
@@ -19,20 +20,80 @@ type ObservedDependency struct {
 	Remaining      []string `json:"remainingAdvisories,omitempty"`
 }
 
-func recordChanges(target *UpdateTarget, baseline map[string]string) {
+// versionBefore is what a project had installed when the plan was made, or
+// nothing if it had no lockfile to say. A lockfile refresh is for one version.
+func (t UpdateTarget) versionBefore(project string) string {
+	if t.LockRefresh {
+		return t.OldVersion
+	}
+	return t.Installed[project]
+}
+
+// recordChanges lists the files an update changed. What a package manager is
+// expected to change in its own workspace becomes what the next update expects to
+// find. Changes to settings, or in any other workspace, were not reviewed, so
+// they stay unexpected and stop the updates they affect.
+func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces []string) {
 	for file, before := range baseline {
 		if after, err := dependencyHash(file); err == nil && after != before {
 			target.ChangedFiles = append(target.ChangedFiles, file)
-			baseline[file] = after
+			if workspaceOf(file, workspaces) == target.Workspace && slices.Contains(managedFiles, filepath.Base(file)) {
+				baseline[file] = after
+			}
 		}
 	}
 	sort.Strings(target.ChangedFiles)
+	target.ChangedFiles = slices.Compact(target.ChangedFiles)
 	if len(target.ChangedFiles) > 0 {
 		target.MutationApplied = true
 	}
 }
+
+// managedFiles are the ones a package manager rewrites when it updates a package.
+var managedFiles = []string{
+	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+}
+
+// workspaceOf returns the innermost workspace that a file is in.
+func workspaceOf(file string, workspaces []string) string {
+	innermost := ""
+	for _, workspace := range workspaces {
+		if len(workspace) > len(innermost) && pathIsWithinRoot(workspace, file) {
+			innermost = workspace
+		}
+	}
+	return innermost
+}
+
+// registryName is the name the registry knows the target's package by.
+func registryName(target UpdateTarget) string {
+	return cmp.Or(target.RegistryName, target.Package)
+}
+
+// usesByVersion counts what uses each version of a package in the named projects.
+// Several packages can share one copy, so counting copies would miss one that
+// moved to an affected version already there.
+func usesByVersion(nodes []scanner.ResolvedNode, name string, projects []string) map[string]int {
+	counts := map[string]int{}
+	for _, node := range nodes {
+		if node.Name == name && slices.Contains(projects, node.Project) {
+			counts[node.Version]++
+		}
+	}
+	return counts
+}
+
+func advisoryIDs(advisories []advisory.Advisory) []string {
+	var ids []string
+	for _, a := range advisories {
+		ids = append(ids, a.ID)
+	}
+	return ids
+}
+
+// observeRun rereads the projects and looks up the new versions, because a
+// package manager that exits cleanly has not always installed what was asked.
 func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
-	run.Verification = "Dependencies were updated, but no tests or builds were run."
 	scan, err := scanner.New(s.RootDir()).ScanContext(ctx)
 	if err != nil {
 		for i := range run.Projects {
@@ -50,17 +111,23 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 	names := []string{}
 	seen := map[string]bool{}
 	_, reg, adv, _ := s.loadState()
-	reg.UseRegistries(registry.PackageRegistries(scan.Projects, graph.Nodes))
+	reg.UseProjects(scan.Projects, graph.Nodes)
+	// A failed update can remove the very lines that said a package was private,
+	// so what was private when the plan was made stays private.
+	private := map[string]bool{}
 	for _, target := range run.Projects {
-		if target.SecurityPackage != "" && !seen[target.SecurityPackage] && reg.AdvisoryLookupSkipReason(target.SecurityPackage) == nil {
+		if target.Private {
+			private[registryName(target)] = true
+		}
+	}
+	mayCheck := func(name string) bool { return !private[name] && reg.AdvisoryLookupSkipReason(name) == nil }
+	for _, target := range run.Projects {
+		if target.SecurityPackage != "" && !seen[target.SecurityPackage] && mayCheck(target.SecurityPackage) {
 			names = append(names, target.SecurityPackage)
 			seen[target.SecurityPackage] = true
 		}
-		name := target.RegistryName
-		if name == "" {
-			name = target.Package
-		}
-		if !seen[name] && reg.AdvisoryLookupSkipReason(name) == nil {
+		name := registryName(target)
+		if !seen[name] && mayCheck(name) {
 			names = append(names, name)
 			seen[name] = true
 		}
@@ -70,10 +137,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 	for i := range run.Projects {
 		target := &run.Projects[i]
 		commandSucceeded := target.Success
-		name := target.RegistryName
-		if name == "" {
-			name = target.Package
-		}
+		name := registryName(*target)
 		if target.LockRefresh {
 			for _, node := range graph.Nodes {
 				if node.Name != name || filepath.Dir(node.Lockfile) != target.Path {
@@ -83,11 +147,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 				if checks != nil && checks.Errors[name] == nil {
 					if list, ok := checks.Advisories[name]; ok {
 						observed.AdvisoryStatus = "checked"
-						for _, a := range list {
-							if a.Affects(node.Version) {
-								observed.Remaining = append(observed.Remaining, a.ID)
-							}
-						}
+						observed.Remaining = advisoryIDs(advisory.Affecting(list, node.Version))
 					}
 				}
 				target.Observed = append(target.Observed, observed)
@@ -111,16 +171,12 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 					continue
 				}
 				observed := ObservedDependency{Project: p.Name, Version: d.Current, AdvisoryStatus: "unavailable"}
-				if reg.AdvisoryLookupSkipReason(name) != nil {
+				if !mayCheck(name) {
 					observed.AdvisoryStatus = "skipped"
 				} else if checks != nil && checks.Errors[name] == nil {
 					if list, ok := checks.Advisories[name]; ok {
 						observed.AdvisoryStatus = "checked"
-						for _, a := range list {
-							if a.Affects(d.Current) {
-								observed.Remaining = append(observed.Remaining, a.ID)
-							}
-						}
+						observed.Remaining = advisoryIDs(advisory.Affecting(list, d.Current))
 					}
 				}
 				target.Observed = append(target.Observed, observed)
@@ -163,7 +219,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 		}
 		if target.SecurityPackage != "" {
 			securityName := target.SecurityPackage
-			verified := checks != nil && checks.Errors[securityName] == nil && reg.AdvisoryLookupSkipReason(securityName) == nil
+			verified := checks != nil && checks.Errors[securityName] == nil && mayCheck(securityName)
 			if verified {
 				_, verified = checks.Advisories[securityName]
 			}
@@ -172,8 +228,13 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 					verified = false
 				}
 			}
+			uses := usesByVersion(graph.Nodes, securityName, target.Consumers)
 			for _, node := range graph.Nodes {
-				if node.Name != securityName || !containsString(target.Consumers, node.Project) || slices.Contains(target.OtherVersions, node.Version) {
+				if node.Name != securityName || !containsString(target.Consumers, node.Project) {
+					continue
+				}
+				// Versions the fix was not for may stay, but nothing may move to them.
+				if before, ok := target.OtherVersions[node.Version]; ok && uses[node.Version] <= before {
 					continue
 				}
 				observation := ObservedDependency{Project: node.Project, Version: node.Version, AdvisoryStatus: "unavailable"}
@@ -181,11 +242,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 					if checks.Errors[securityName] == nil {
 						if advisories, ok := checks.Advisories[securityName]; ok {
 							observation.AdvisoryStatus = "checked"
-							for _, a := range advisories {
-								if a.Affects(node.Version) {
-									observation.Remaining = append(observation.Remaining, a.ID)
-								}
-							}
+							observation.Remaining = advisoryIDs(advisory.Affecting(advisories, node.Version))
 						}
 					}
 				}
@@ -203,8 +260,15 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 		if !commandSucceeded {
 			target.Success = false
 		}
+		if target.Success && !slices.ContainsFunc(target.Observed, func(o ObservedDependency) bool { return o.Version != target.versionBefore(o.Project) }) {
+			target.Success = false
+			target.Error = fmt.Sprintf("Nothing was updated: %s is still installed.", target.Observed[0].Version)
+		}
 		if target.Success {
 			run.Updated++
 		}
+	}
+	if run.Updated > 0 {
+		run.Verification = "Dependencies were updated, but no tests or builds were run."
 	}
 }

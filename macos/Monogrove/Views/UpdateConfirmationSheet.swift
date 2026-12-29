@@ -32,10 +32,10 @@ struct UpdateConfirmationSheet: View {
                 .font(.monogrove(size: 13))
                 .fixedSize(horizontal: false, vertical: true)
 
-            if plan.impactedProjects != nil || plan.verification != nil {
+            if !plan.otherAffectedProjects.isEmpty || plan.verification != nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let affected = plan.impactedProjects, !affected.isEmpty {
-                        Text("Also affects \(affected.joined(separator: ", "))")
+                    if !plan.otherAffectedProjects.isEmpty {
+                        Text("Also affects \(plan.otherAffectedProjects.formatted(.list(type: .and)))")
                             .foregroundStyle(theme.secondaryInk)
                     }
                     if let verification = plan.verification {

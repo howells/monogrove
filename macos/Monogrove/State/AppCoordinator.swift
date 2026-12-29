@@ -529,7 +529,7 @@ final class AppCoordinator {
         guard let packages = workspace.snapshot?.packages else { return [] }
         let query = selection.packageSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         return packages.filter { package in
-            (!selection.showOnlyOutdated || package.worstSeverity != .current)
+            (!selection.showOnlyOutdated || package.worstSeverity.isOutdated)
                 && (selection.severityFilter == nil || package.worstSeverity == selection.severityFilter)
                 && (query.isEmpty || package.name.localizedStandardContains(query))
         }

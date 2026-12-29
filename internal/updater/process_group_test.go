@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ func TestRunUpdateCancellationTerminatesProcessGroup(t *testing.T) {
 	defer cancel()
 	resultCh := make(chan *UpdateResult, 1)
 	go func() {
-		resultCh <- RunUpdate(ctx, dir, Command{Name: script})
+		resultCh <- RunUpdate(ctx, dir, Command{Name: script}, nil)
 	}()
 
 	waitForUpdaterFile(t, childPIDFile)
@@ -77,4 +78,50 @@ func waitForUpdaterFile(t *testing.T, path string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", path)
+}
+
+// A package manager can leave something running that keeps its output open, such
+// as a build server. Cancelling must not wait for that to finish.
+func TestCancellingDoesNotWaitForADetachedProcess(t *testing.T) {
+	if os.Getenv("MONOGROVE_TEST_DETACH") != "" {
+		child := exec.Command("sleep", "20")
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile("child.tmp", []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename("child.tmp", "child.pid"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Second)
+		return
+	}
+	t.Setenv("MONOGROVE_TEST_DETACH", "1")
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		RunUpdate(ctx, dir, Command{Name: os.Args[0], Args: []string{"-test.run=^TestCancellingDoesNotWaitForADetachedProcess$"}}, nil)
+		close(done)
+	}()
+	waitForUpdaterFile(t, filepath.Join(dir, "child.pid"))
+	contents, err := os.ReadFile(filepath.Join(dir, "child.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(contents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Kill(pid, syscall.SIGKILL)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting 10 seconds after cancelling")
+	}
 }

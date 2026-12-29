@@ -970,3 +970,69 @@ func TestHeapStatsReportsLiveHeap(t *testing.T) {
 		t.Fatalf("heapStats returned %#v", result)
 	}
 }
+
+func TestInstallCLIOnlyReplacesALink(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "Monogrove.app", "Contents", "Resources", "monogrove")
+	destination := filepath.Join(root, "bin", "monogrove")
+	for path, contents := range map[string]string{source: "the bundled helper", destination: "someone else's program"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := installSymlink(source, destination); err == nil {
+		t.Error("replaced a file that isn't a link")
+	}
+	if contents, err := os.ReadFile(destination); err != nil || string(contents) != "someone else's program" {
+		t.Errorf("the file is now %q, %v", contents, err)
+	}
+	if err := os.Remove(destination); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := installSymlink(source, destination); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if link, err := os.Readlink(destination); err != nil || link != source {
+		t.Errorf("link = %q, %v", link, err)
+	}
+}
+
+func TestAReviewRequestCanBeCancelledWhileAScanRuns(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	service := &fakeService{root: root, loadStarted: make(chan struct{}), loadRelease: make(chan struct{})}
+	host := New("dev",
+		WithConfig(func() (*config.Config, error) { return &config.Config{RootPath: root}, nil }, func(*config.Config) error { return nil }, nil),
+		WithServiceFactory(func(string) Service { return service }),
+	)
+	loaded := make(chan struct{})
+	go func() {
+		_, _ = host.Handle(context.Background(), desktopprotocol.Request{
+			ID: "load", Method: desktopprotocol.MethodLoad, Params: desktopprotocol.LoadParams{},
+		}, nil)
+		close(loaded)
+	}()
+	<-service.loadStarted
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for method, params := range map[string]any{
+		desktopprotocol.MethodInvestigate:        desktopprotocol.InvestigationParams{Package: "react"},
+		desktopprotocol.MethodDeferRelease:       desktopprotocol.InvestigationParams{Package: "react"},
+		desktopprotocol.MethodAdvisoryPermission: desktopprotocol.AdvisoryPermissionParams{Package: "react"},
+	} {
+		if _, err := host.Handle(cancelled, desktopprotocol.Request{ID: "review", Method: method, Params: params}, nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v", method, err)
+		}
+	}
+	close(service.loadRelease)
+	<-loaded
+}

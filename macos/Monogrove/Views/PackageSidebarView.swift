@@ -23,7 +23,7 @@ struct PackageSidebar: View {
                 )
             )
             Divider()
-            PackageSummary(stats: coordinator.workspace.snapshot?.stats)
+            PackageSummary(snapshot: coordinator.workspace.snapshot)
         }
         .background(theme.secondarySurface)
     }
@@ -104,19 +104,15 @@ private struct PackageFilterBar: View {
 private struct PackageSummary: View {
     @Environment(MonogroveTheme.self) private var theme
 
-    let stats: WorkspaceStats?
+    let snapshot: Snapshot?
 
     var body: some View {
         HStack {
-            if let stats {
-                let outdated = stats.patchCount
-                    + stats.minorCount
-                    + stats.majorCount
-                    + stats.criticalCount
-                Text("\(outdated) outdated")
+            if let snapshot {
+                Text("\(snapshot.outdatedPackageCount) outdated")
                     .foregroundStyle(theme.secondaryInk)
                 Spacer()
-                Text("\(stats.uniqueDependencies) total")
+                Text("\(snapshot.packages.count) total")
                     .fontWeight(.regular)
             }
         }

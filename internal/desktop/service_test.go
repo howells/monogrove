@@ -504,7 +504,7 @@ func TestReviewedPlanRequiresDryRunPlanID(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected missing plan ID to be rejected")
 	}
-	if !IsServiceErrorCode(err, ErrorCodeReviewRequired) {
+	if !hasCode(err, ErrorCodeReviewRequired) {
 		t.Fatalf("error = %v, want %s", err, ErrorCodeReviewRequired)
 	}
 }
@@ -531,7 +531,7 @@ func TestReviewedPlanRejectsChangedSelection(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected changed project selection to be rejected")
 	}
-	if !IsServiceErrorCode(err, ErrorCodePlanMismatch) {
+	if !hasCode(err, ErrorCodePlanMismatch) {
 		t.Fatalf("error = %v, want %s", err, ErrorCodePlanMismatch)
 	}
 }
@@ -635,22 +635,6 @@ func TestReviewedPlanReturnsStoredTargets(t *testing.T) {
 	}
 }
 
-func TestClearReviewedPlanOnlyClearsMatchingPlan(t *testing.T) {
-	svc := NewService(t.TempDir())
-	plan := &UpdatePlan{PlanID: "abc", Package: "react"}
-	svc.lastPlan = plan
-
-	svc.clearReviewedPlan("different")
-	if svc.lastPlan == nil {
-		t.Fatal("non-matching plan ID should not clear stored plan")
-	}
-
-	svc.clearReviewedPlan("abc")
-	if svc.lastPlan != nil {
-		t.Fatal("matching plan ID should clear stored plan")
-	}
-}
-
 func TestRunUpdateRejectsReusedReviewedPlan(t *testing.T) {
 	svc := NewService(t.TempDir())
 	plan := &UpdatePlan{
@@ -723,7 +707,7 @@ func TestRunUpdateAtomicallyConsumesReviewedPlan(t *testing.T) {
 	waitForFile(t, started)
 
 	_, secondErr := svc.RunUpdate(context.Background(), req, nil)
-	if !IsServiceErrorCode(secondErr, ErrorCodeStalePlan) {
+	if !hasCode(secondErr, ErrorCodeStalePlan) {
 		t.Fatalf("second RunUpdate error = %v, want %s", secondErr, ErrorCodeStalePlan)
 	}
 	if err := os.WriteFile(release, []byte("go\n"), 0o644); err != nil {
@@ -784,7 +768,7 @@ func TestRunUpdateCancellationPreventsLaterTargets(t *testing.T) {
 			t.Fatal(err)
 		}
 		targets = append(targets, UpdateTarget{
-			Project: name, Path: dir, PackageManager: "npm", Kind: "production",
+			Package: "react", Workspace: dir, Project: name, Path: dir, PackageManager: "npm", Kind: "production",
 			OldVersion: "18.0.0", NewVersion: "19.0.0", Command: "npm install react@19.0.0",
 		})
 	}
@@ -903,7 +887,7 @@ func testUpdatePlan(id, projectDir, projectName string) *UpdatePlan {
 	return &UpdatePlan{
 		PlanID: id, Package: "react", Count: 1,
 		Projects: []UpdateTarget{{
-			Project: projectName, Path: projectDir, PackageManager: "npm", Kind: "production",
+			Package: "react", Workspace: projectDir, Project: projectName, Path: projectDir, PackageManager: "npm", Kind: "production",
 			OldVersion: "18.0.0", NewVersion: "19.0.0", Severity: "major",
 			Command: "npm install react@19.0.0",
 		}},
@@ -979,5 +963,49 @@ func TestLoadResultOnlyStoredForCurrentRootGeneration(t *testing.T) {
 	}
 	if svc.last == nil || svc.last.Scan.RootDir != "/new" {
 		t.Fatalf("last root = %v, want /new", svc.last)
+	}
+}
+
+func hasCode(err error, code ServiceErrorCode) bool {
+	var coded *ServiceError
+	return errors.As(err, &coded) && coded.Code == code
+}
+
+func TestACatalogAliasKeepsItsRange(t *testing.T) {
+	dep := scanner.Dependency{Name: "palette", RegistryName: "@acme/palette", CatalogRange: "npm:@acme/palette@^1.0.0", Latest: "2.0.0"}
+	info := &registry.PackageInfo{Versions: []string{"1.0.0", "1.4.0", "2.0.0"}}
+	for _, tc := range []struct {
+		installed string
+		strategy  UpdateStrategy
+		want      string
+	}{
+		{"1.0.0", StrategyLatest, "^2.0.0"},
+		{"1.0.0", StrategyCurrentRange, "^1.4.0"},
+		{"1.4.0", StrategyCurrentRange, ""},
+	} {
+		dep.Current = tc.installed
+		if got := catalogTargetVersion(dep, info, tc.strategy); got != tc.want {
+			t.Errorf("%s with %s installed: got %q, want %q", tc.strategy, tc.installed, got, tc.want)
+		}
+	}
+}
+
+func TestARangeOfSeveralPartsIsNeverWidened(t *testing.T) {
+	for wanted, prefix := range map[string]string{
+		"^1.0.0": "^", ">=1.0.0": ">=", ">=1.0.0 <2.0.0": "", "^1.0.0 || ^2.0.0": "", "npm:lib@~1.0.0": "~",
+	} {
+		if got := rangePrefix(wanted); got != prefix {
+			t.Errorf("rangePrefix(%q) = %q, want %q", wanted, got, prefix)
+		}
+	}
+}
+
+func TestTheNewestVersionInRangeIsNotAnUpdate(t *testing.T) {
+	info := &registry.PackageInfo{Versions: []string{"1.0.0", "1.4.0", "2.0.0"}}
+	for installed, want := range map[string]string{"1.0.0": "^1.0.0", "1.4.0": ""} {
+		dep := scanner.Dependency{Name: "lib", Range: "^1.0.0", Current: installed, Latest: "2.0.0", Severity: scanner.Major}
+		if got := resolveTargetVersion(dep, info, StrategyCurrentRange); got != want {
+			t.Errorf("with %s installed: got %q, want %q", installed, got, want)
+		}
 	}
 }

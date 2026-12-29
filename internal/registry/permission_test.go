@@ -5,7 +5,7 @@ import "testing"
 func TestPublicAdvisoryPermissionIsScopedAndRevocable(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	c := New(WithoutCache())
-	c.npmConfig.authTokens["registry.npmjs.org"] = "test-token"
+	c.npmConfig.signedIn["registry.npmjs.org"] = true
 	if c.AdvisoryLookupSkipReason("@acme/ui") == nil {
 		t.Fatal("authenticated package was disclosed")
 	}
