@@ -212,7 +212,7 @@ func TestBulkUpdatesInARealWorkspace(t *testing.T) {
 			}
 			for _, target := range run.Projects {
 				// With a version that is already in the catalog, pnpm 10 leaves the lockfile as it was.
-				kept := settings != "" && strings.Contains(target.Error, "but 1.0.0 is installed")
+				kept := settings != "" && strings.HasPrefix(target.Error, " Requested ") && strings.Contains(target.Error, "but 1.0.0 is installed")
 				if !target.Success && !kept {
 					t.Errorf("%s in %s: %s", target.Package, target.Path, target.Error)
 				}
