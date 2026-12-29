@@ -232,7 +232,7 @@ func TestExclusionsWorkTheWayThePackageManagerInstalls(t *testing.T) {
 		{"packages/** !packages/demo", Yarn, yarn4, "refused"},
 		{"!packages/demo/** packages/*", Yarn, yarn4, "refused"},
 		{"!packages/demo packages/**", Yarn, yarn4, "refused"},
-		{"!packages/demo packages/*", PNPM, "", "refused"}, // of() puts pnpm's exclusions last
+		{"!packages/demo packages/*", PNPM, "", "refused"}, // Members puts pnpm's exclusions last
 	} {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {

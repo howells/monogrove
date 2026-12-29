@@ -562,6 +562,55 @@ func TestAPlanStopsWhenItsProjectJoinsAWorkspace(t *testing.T) {
 	}
 }
 
+func TestAPackageTheWorkspaceLeavesOutIsReviewedToo(t *testing.T) {
+	for _, manager := range []string{"npm", "bun", "pnpm"} {
+		f := newFakeUpdate(t, manager, "", "mono/packages/app", "mono/packages/demo")
+		f.write(f.path("mono", "package.json"), `{"packageManager":"`+manager+`@9.0.0","workspaces":["packages/*","!packages/demo"]}`)
+		f.write(f.path("mono", "pnpm-workspace.yaml"), "packages: ['packages/*','!packages/demo']\n")
+		f.scan()
+		req := f.plan(UpdateRequest{Package: "lib", Projects: []string{"mono/packages/app"}})
+		f.write(f.path("mono", "packages", "demo", "package.json"), `{"dependencies":{"lib":"^1.0.0","unreviewed":"1.0.0"}}`)
+		if _, err := f.service.RunUpdate(t.Context(), req, nil); !hasCode(err, ErrorCodeStalePlan) || f.read(f.calls) != "" {
+			t.Errorf("%s: error = %v, calls = %q", manager, err, f.read(f.calls))
+		}
+	}
+}
+
+func TestYarnOnlyRunsOnALockfileOfItsOwnGeneration(t *testing.T) {
+	const yarn1, yarn4 = "# yarn lockfile v1\n\nlib@^1.0.0:\n  version \"1.0.0\"\n", "__metadata:\n  version: 8\n"
+	for _, test := range []struct {
+		lock, version string
+		runs          bool
+	}{
+		{yarn1, "1.22.22", true},
+		{yarn1, "4.9.2", false},
+		{yarn4, "1.22.22", false},
+		{yarn4, "! Corepack is about to download yarn\n4.9.2", true},
+		{yarn4, "not a version", false},
+		{"", "4.9.2", true},
+	} {
+		f := newFakeUpdate(t, "yarn", `[ "$1" = --version ] && printf '%s\n' '`+test.version+`'; exit 0`, "a")
+		f.write(f.path("a", "yarn.lock"), test.lock)
+		f.scan()
+		run := f.run(f.plan(UpdateRequest{Package: "lib"}))
+		if ran := strings.Contains(f.read(f.calls), " add "); ran != test.runs || !ran && !strings.Contains(run.Projects[0].Error, "Yarn") {
+			t.Errorf("%q with Yarn %q: ran = %v, error = %q", test.lock, test.version, ran, run.Projects[0].Error)
+		}
+	}
+}
+
+func TestAPackageThatMayBeLeftOutStillHasAPrivateName(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "")
+	f.write(f.path("mono", "package.json"), `{"packageManager":"yarn@1.22.22","workspaces":["packages/*","!packages/demo"]}`)
+	f.write(f.path("mono", "packages", "demo", "package.json"), `{"name":"secret","version":"1.0.0"}`)
+	f.write(f.path("other", "package.json"), `{"dependencies":{"secret":"^1.0.0"}}`)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { t.Errorf("asked %s", r.URL) }))
+	defer server.Close()
+	f.service.reg = registry.New(registry.WithoutCache(), registry.WithBaseURL(server.URL))
+	f.service.adv = advisory.New(advisory.WithoutCache(), advisory.WithBaseURL(server.URL))
+	f.scan()
+}
+
 func TestSettingsAboveTheProjectsFolderAreReviewedToo(t *testing.T) {
 	f := newFakeUpdate(t, "yarn", "", "projects/web")
 	f.service.SetRootDir(f.path("projects"))

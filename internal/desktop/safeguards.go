@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,8 @@ import (
 	groveapp "github.com/howells/monogrove/internal/app"
 	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/scanner"
+	"github.com/howells/monogrove/internal/updater"
+	"golang.org/x/mod/semver"
 )
 
 func workspaceRoot(p scanner.Project) string {
@@ -74,6 +78,14 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 			// pnpm can keep a lockfile in each package instead of one for them all.
 			files[manifest] = ""
 			files[filepath.Join(filepath.Dir(manifest), "pnpm-lock.yaml")] = ""
+		}
+		// A package manager can install these too, whatever its own list says.
+		leftOut, err := workspaces.LeftOut(ctx, root, manager)
+		if err != nil {
+			return refuseUnreadable(err)
+		}
+		for _, manifest := range leftOut {
+			files[manifest] = ""
 		}
 		for _, name := range scanner.DependencyFiles {
 			files[filepath.Join(root, name)] = ""
@@ -187,6 +199,43 @@ func checkOwner(ctx context.Context, workspaces *scanner.Workspaces, target Upda
 	}
 	if !slices.Contains(members, filepath.Join(target.Path, "package.json")) {
 		return newServiceError(ErrorCodeRefused, "%s leaves %s out of the workspace in %s; update it with its package manager", target.PackageManager, target.Path, target.Workspace)
+	}
+	return nil
+}
+
+// checkYarn refuses a target whose lockfile was written by another generation of
+// Yarn than the one that would run. That one would rewrite the lockfile in its own
+// format, and can install packages that the workspace leaves out.
+func checkYarn(ctx context.Context, target UpdateTarget, validate func() error) error {
+	if packageManagerFromString(target.PackageManager) != scanner.Yarn {
+		return nil
+	}
+	lock, err := os.ReadFile(filepath.Join(target.Workspace, "yarn.lock"))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(lock)) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	result := updater.RunUpdate(ctx, target.Path, updater.Command{Name: "yarn", Args: []string{"--version"}}, validate)
+	if result.MissingPackageManager != "" {
+		return nil // the update says so
+	}
+	if !result.Success {
+		return fmt.Errorf("yarn --version: %s %s", result.Error, result.Output)
+	}
+	// Corepack can say that it's downloading Yarn first.
+	lines := strings.Split(strings.TrimSpace(result.Output), "\n")
+	version := "v" + strings.TrimSpace(lines[len(lines)-1])
+	if !semver.IsValid(version) {
+		return newServiceError(ErrorCodeRefused, "Monogrove can't tell which version of Yarn would run in %s; update it with Yarn", target.Path)
+	}
+	if modern := semver.Compare(version, "v2.0.0-0") >= 0; modern != scanner.IsModernYarnLock(lock) {
+		wrote := "Yarn 1"
+		if !modern {
+			wrote = "Yarn 2 or later"
+		}
+		return newServiceError(ErrorCodeRefused, "%s wrote the yarn.lock in %s, but Yarn %s would run; set \"packageManager\" in its package.json to the version it uses", wrote, target.Workspace, version[1:])
 	}
 	return nil
 }

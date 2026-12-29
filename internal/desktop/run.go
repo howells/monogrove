@@ -135,7 +135,7 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		target.Error = err.Error()
 		return false
 	}
-	result := updater.RunUpdate(ctx, target.Path, command, func() error {
+	validate := func() error {
 		if err := checkBaseline(ctx, root, plan, []UpdateTarget{*target}, false); err != nil {
 			return err
 		}
@@ -144,7 +144,12 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 			return err
 		}
 		return validateManifestTarget(root, target.Path)
-	})
+	}
+	if err := checkYarn(ctx, *target, validate); err != nil {
+		target.Error = err.Error()
+		return false
+	}
+	result := updater.RunUpdate(ctx, target.Path, command, validate)
 	applyUpdateResult(target, result)
 	return result.Started
 }

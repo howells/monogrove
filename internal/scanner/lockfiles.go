@@ -390,13 +390,14 @@ func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, erro
 	return nil
 }
 
-func isModernYarnLock(contents []byte) bool {
+// IsModernYarnLock reports whether a yarn.lock was written by Yarn 2 or later.
+func IsModernYarnLock(contents []byte) bool {
 	return bytes.HasPrefix(contents, []byte("__metadata:")) || bytes.Contains(contents, []byte("\n__metadata:"))
 }
 
 // readYarnEntries reads both formats: YAML since Yarn 2, and Yarn 1's own.
 func readYarnEntries(contents []byte) (entries map[string]yarnEntry, modern bool, err error) {
-	if isModernYarnLock(contents) {
+	if IsModernYarnLock(contents) {
 		entries = map[string]yarnEntry{}
 		if err := yaml.Unmarshal(contents, &entries); err != nil {
 			return nil, true, err

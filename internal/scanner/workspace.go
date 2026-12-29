@@ -78,15 +78,15 @@ func (l workspaceList) leavesOut(root, exclusion string) bool {
 	switch l.manager {
 	case Yarn: // Yarn 1 lists the workspace without them, but installs them.
 		lock, err := os.ReadFile(filepath.Join(root, "yarn.lock"))
-		return err == nil && isModernYarnLock(lock)
+		return err == nil && IsModernYarnLock(lock)
 	case Bun:
-		return !strings.HasPrefix(exclusion, "./") && !strings.HasSuffix(exclusion, "/") && !strings.HasSuffix(exclusion, "/**")
+		return exclusion == path.Clean(exclusion) && !strings.HasSuffix(exclusion, "/**")
 	}
 	return true
 }
 
 // expandWorkspace returns the package.json of every package that a workspace's
-// patterns include, and of those that a later pattern leaves out again. It only
+// patterns include, and of those that are left out or that may be. It only
 // looks inside monorepoRoot, which must have no symlinks in its path. unlisted is
 // a pattern or folder that can stand for packages missing from the others, if any.
 func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, list workspaceList) (members, excluded []string, unlisted string, err error) {
@@ -167,6 +167,7 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, list wo
 	for _, manifest := range slices.Sorted(maps.Keys(doubtful)) {
 		if !slices.Contains(members, manifest) {
 			unlisted = cmp.Or(unlisted, doubtful[manifest])
+			excluded = append(excluded, manifest)
 		}
 	}
 	return members, excluded, unlisted, nil
@@ -300,11 +301,20 @@ func (e *UnreadableWorkspaceError) Error() string {
 // together, by reading each workspace once. Folders must have no symlinks in
 // their path.
 type Workspaces struct {
-	members map[lockfileKey][]string
+	members, leftOut map[lockfileKey][]string
 }
 
 // NewWorkspaces returns a Workspaces that has read nothing yet.
-func NewWorkspaces() *Workspaces { return &Workspaces{members: map[lockfileKey][]string{}} }
+func NewWorkspaces() *Workspaces {
+	return &Workspaces{members: map[lockfileKey][]string{}, leftOut: map[lockfileKey][]string{}}
+}
+
+// LeftOut returns the package.json of every package that the workspace at root
+// would have if it didn't have a pattern that leaves it out.
+func (w *Workspaces) LeftOut(ctx context.Context, root string, manager PackageManager) ([]string, error) {
+	_, err := w.Members(ctx, root, manager)
+	return w.leftOut[lockfileKey{root, manager}], err
+}
 
 // Members returns the package.json of every package in the workspace at root, in
 // order. There are none when it isn't a workspace. The error is an
@@ -314,7 +324,7 @@ func (w *Workspaces) Members(ctx context.Context, root string, manager PackageMa
 	if members, ok := w.members[key]; ok {
 		return members, nil
 	}
-	members, _, unlisted, err := expandWorkspace(ctx, root, root, readWorkspacePatterns(root, os.ReadFile).of(manager))
+	members, leftOut, unlisted, err := expandWorkspace(ctx, root, root, readWorkspacePatterns(root, os.ReadFile).of(manager))
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +332,7 @@ func (w *Workspaces) Members(ctx context.Context, root string, manager PackageMa
 		return nil, &UnreadableWorkspaceError{root, unlisted}
 	}
 	slices.Sort(members)
-	w.members[key] = members
+	w.members[key], w.leftOut[key] = members, leftOut
 	return members, nil
 }
 
