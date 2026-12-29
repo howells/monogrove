@@ -77,13 +77,13 @@ final class MonogroveUITests: XCTestCase {
         let search = app.textFields["Search projects"]
         XCTAssertTrue(search.waitForExistence(timeout: 3))
         XCTAssertTrue(search.waitForKeyboardFocus(timeout: 3))
-        search.typeText("scaffold")
+        search.typeText("ski-school")
 
-        let scaffold = app.checkBoxes["scaffold"]
-        XCTAssertTrue(scaffold.waitForExistence(timeout: 3))
-        XCTAssertEqual(scaffold.elementType, .checkBox)
-        XCTAssertFalse((scaffold.value as? String ?? "").isEmpty)
-        scaffold.press(forDuration: 0)
+        let skiSchool = app.checkBoxes["ski-school"]
+        XCTAssertTrue(skiSchool.waitForExistence(timeout: 3))
+        XCTAssertEqual(skiSchool.elementType, .checkBox)
+        XCTAssertFalse((skiSchool.value as? String ?? "").isEmpty)
+        skiSchool.press(forDuration: 0)
         search.typeKey("a", modifierFlags: [.command])
         search.typeKey(.delete, modifierFlags: [])
         search.typeKey(.tab, modifierFlags: [])

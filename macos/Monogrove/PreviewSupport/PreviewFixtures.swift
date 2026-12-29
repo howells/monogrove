@@ -18,9 +18,9 @@ enum PreviewFixtures {
         ),
         packages: packages,
         projects: [
-            .init(name: "agentsurface", path: "/Users/sample/Sites/agentsurface", packageManager: "pnpm", dependencyCount: 84, outdatedCount: 18),
-            .init(name: "driftsheet", path: "/Users/sample/Sites/driftsheet", packageManager: "pnpm", dependencyCount: 62, outdatedCount: 11),
-            .init(name: "scaffold", path: "/Users/sample/Sites/scaffold", packageManager: "npm", dependencyCount: 18, outdatedCount: 2)
+            .init(name: "bakery-orders", path: "/Users/sample/Sites/bakery-orders", packageManager: "pnpm", dependencyCount: 84, outdatedCount: 18),
+            .init(name: "bike-hire", path: "/Users/sample/Sites/bike-hire", packageManager: "pnpm", dependencyCount: 62, outdatedCount: 11),
+            .init(name: "ski-school", path: "/Users/sample/Sites/ski-school", packageManager: "npm", dependencyCount: 18, outdatedCount: 2)
         ],
         availableProjects: projectListings,
         projectFilter: [],
@@ -76,13 +76,13 @@ enum PreviewFixtures {
         var snapshot = workspace
         let checked = CheckOutcome(status: "checked", reason: nil, lastAttempt: "2026-12-23T08:41:00Z", lastSuccess: "2026-12-23T08:41:00Z", stale: false)
         snapshot.graph = DependencyGraph(coverage: [
-            .init(project: "agentsurface", status: "checked", reason: nil),
-            .init(project: "motif/apps/web", status: "checked", reason: nil),
-            .init(project: "foundling/apps/web", status: "unsupported", reason: "bun.lockb can't be read. Run bun install --save-text-lockfile, then rescan"),
-            .init(project: "scaffold", status: "missing", reason: "No lockfile found. Install its packages, then rescan")
+            .init(project: "bakery-orders", status: "checked", reason: nil),
+            .init(project: "market-stalls/apps/web", status: "checked", reason: nil),
+            .init(project: "garden-diary/apps/web", status: "unsupported", reason: "bun.lockb can't be read. Run bun install --save-text-lockfile, then rescan"),
+            .init(project: "ski-school", status: "missing", reason: "No lockfile found. Install its packages, then rescan")
         ])
         snapshot.advisoryChecks = [
-            "@howells/typescript-config": .init(status: "skipped", reason: "Private package; public lookup not allowed", lastAttempt: nil, lastSuccess: nil, stale: false),
+            "@acme/typescript-config": .init(status: "skipped", reason: "Private package; public lookup not allowed", lastAttempt: nil, lastSuccess: nil, stale: false),
             "drizzle-orm": .init(status: "checked", reason: nil, lastAttempt: "2026-12-20T08:41:00Z", lastSuccess: "2026-12-20T08:41:00Z", stale: true)
         ]
         snapshot.findings = [
@@ -100,8 +100,8 @@ enum PreviewFixtures {
                 fixedIn: ["14.2.25", "15.2.3"],
                 installs: 2,
                 exposures: [
-                    .init(project: "agentsurface", path: ["next@14.2.3"], otherRoutes: 0),
-                    .init(project: "motif/apps/web", path: ["next@14.2.3"], otherRoutes: 0)
+                    .init(project: "bakery-orders", path: ["next@14.2.3"], otherRoutes: 0),
+                    .init(project: "market-stalls/apps/web", path: ["next@14.2.3"], otherRoutes: 0)
                 ],
                 check: checked
             ),
@@ -119,7 +119,7 @@ enum PreviewFixtures {
                 fixedIn: ["0.7.0"],
                 installs: 1,
                 exposures: [
-                    .init(project: "motif/apps/web", path: ["@auth/core@0.34.2", "cookie@0.6.0"], otherRoutes: 0)
+                    .init(project: "market-stalls/apps/web", path: ["@auth/core@0.34.2", "cookie@0.6.0"], otherRoutes: 0)
                 ],
                 check: checked
             )
@@ -135,7 +135,7 @@ enum PreviewFixtures {
                 excerpt: "A ground-up rewrite with a new high-performance engine. Full builds are up to 5× faster and incremental builds over 100× faster. Configuration moves into CSS with @theme, and automatic content detection replaces the content array.",
                 qualifier: "Publisher release notes; performance claims are not verified for your project.",
                 check: checked,
-                projects: ["agentsurface", "motif/apps/web", "driftsheet/apps/web"],
+                projects: ["bakery-orders", "market-stalls/apps/web", "bike-hire/apps/web"],
                 deferredProjects: []
             ),
             ReleaseEvidence(
@@ -148,8 +148,8 @@ enum PreviewFixtures {
                 excerpt: nil,
                 qualifier: "Publisher release notes; performance claims are not verified for your project.",
                 check: .init(status: "unavailable", reason: "Release notes are not published on GitHub for this version", lastAttempt: "2026-12-23T08:41:00Z", lastSuccess: nil, stale: false),
-                projects: ["agentsurface", "foundling/apps/web"],
-                deferredProjects: ["foundling/apps/web"]
+                projects: ["bakery-orders", "garden-diary/apps/web"],
+                deferredProjects: ["garden-diary/apps/web"]
             )
         ]
         let guidance: [String: DependencyGuidance] = [
@@ -185,11 +185,11 @@ enum PreviewFixtures {
         let dotenvProjects = (1...55).map { String(format: "project-%03d", $0) }
         let spreads: [String: [VersionUsage]] = [
             "tailwindcss": [
-                .init(version: "3.4.17", source: "lockfile", projects: ["agentsurface", "motif/apps/web"], severity: .major),
-                .init(version: "3.3.2", source: "lockfile", projects: ["driftsheet/apps/web"], severity: .major)
+                .init(version: "3.4.17", source: "lockfile", projects: ["bakery-orders", "market-stalls/apps/web"], severity: .major),
+                .init(version: "3.3.2", source: "lockfile", projects: ["bike-hire/apps/web"], severity: .major)
             ],
             "zod": [
-                .init(version: "3.23.8", source: "lockfile", projects: ["agentsurface", "foundling/apps/web"], severity: .major)
+                .init(version: "3.23.8", source: "lockfile", projects: ["bakery-orders", "garden-diary/apps/web"], severity: .major)
             ],
             "dotenv": [
                 .init(version: "16.4.5", source: "lockfile", projects: Array(dotenvProjects.prefix(41)), severity: .major),
@@ -233,7 +233,7 @@ enum PreviewFixtures {
 
     private static let projectListings: [ProjectListing] = {
         let names = [
-            "agentsurface", "driftsheet", "driftsheet/apps/web", "driftsheet/packages/db", "fortnight/apps/web", "foundling", "foundling/apps/web", "foundling/packages/ui", "motif", "motif/apps/cli", "motif/apps/web", "motif/packages/motif-sdk", "overcoat", "rulebook", "rulebook/apps/web", "rulebook/packages/db", "sitemark", "tearaway", "monogrove", "scaffold"
+            "bakery-orders", "bike-hire", "bike-hire/apps/web", "bike-hire/packages/db", "film-night/apps/web", "garden-diary", "garden-diary/apps/web", "garden-diary/packages/ui", "market-stalls", "market-stalls/apps/cli", "market-stalls/apps/web", "market-stalls/packages/sdk", "orchard-map", "recipe-box", "recipe-box/apps/web", "recipe-box/packages/db", "tide-times", "weather-desk", "lighthouse-tours", "ski-school"
         ] + (1...484).map { String(format: "workspace-%03d", $0) }
         return names.map { name in
             ProjectListing(
@@ -249,11 +249,11 @@ enum PreviewFixtures {
 
     private static let packages: [PackageSpread] = {
         let canonicalProjects = [
-            "agentsurface", "driftsheet", "driftsheet/apps/web", "driftsheet/packages/db", "fortnight/apps/web", "foundling", "foundling/apps/web", "foundling/packages/ui", "motif", "motif/apps/cli", "motif/apps/web", "motif/packages/motif-sdk", "overcoat", "rulebook", "rulebook/apps/web", "rulebook/packages/db", "sitemark", "tearaway"
+            "bakery-orders", "bike-hire", "bike-hire/apps/web", "bike-hire/packages/db", "film-night/apps/web", "garden-diary", "garden-diary/apps/web", "garden-diary/packages/ui", "market-stalls", "market-stalls/apps/cli", "market-stalls/apps/web", "market-stalls/packages/sdk", "orchard-map", "recipe-box", "recipe-box/apps/web", "recipe-box/packages/db", "tide-times", "weather-desk"
         ]
         let majorProjects = canonicalProjects
-            + ["faceplacer", "faceplacer/site", "foolscap", "foolscap/apps/web", "kinecho", "kinecho/site", "scaffold", "scaffold/docs"] + (1...295).map { String(format: "workspace-%03d", $0) }
-        let patchProjects = ["motif/packages/ui", "ombra", "ombra/site", "overcoat/apps/web", "overcoat/packages/db", "rulebook/packages/email", "rulebook/packages/ui", "sitemark/apps/web", "sitemark/packages/db", "tearaway/apps/web"]
+            + ["book-club", "book-club/site", "choir-rota", "choir-rota/apps/web", "language-swap", "language-swap/site", "ski-school", "ski-school/docs"] + (1...295).map { String(format: "workspace-%03d", $0) }
+        let patchProjects = ["market-stalls/packages/ui", "museum-map", "museum-map/site", "orchard-map/apps/web", "orchard-map/packages/db", "recipe-box/packages/email", "recipe-box/packages/ui", "tide-times/apps/web", "tide-times/packages/db", "weather-desk/apps/web"]
         let currentProjects = (1...32).map { String(format: "current-project-%02d", $0) }
         let typescriptVersions: [VersionUsage] = [
             .init(version: "7.1.2", source: "lockfile", projects: Array(currentProjects.prefix(32)), severity: .current),
@@ -276,7 +276,7 @@ enum PreviewFixtures {
             ("react", 188, .major),
             ("@types/react-dom", 160, .major),
             ("react-dom", 159, .major),
-            ("@howells/typescript-config", 140, .patch),
+            ("@acme/typescript-config", 140, .patch),
             ("zod", 140, .major),
             ("vitest", 110, .major),
             ("next", 98, .critical),
@@ -295,12 +295,12 @@ enum PreviewFixtures {
                 name: name,
                 latestVersion: name == "typescript" ? "7.1.2" : "latest",
                 projectCount: count,
-                isInternal: name.hasPrefix("@howells/"),
+                isInternal: name.hasPrefix("@acme/"),
                 isCatalog: false,
                 worstSeverity: severity,
                 versionSpread: name == "typescript"
                     ? typescriptVersions
-                    : [.init(version: "1.0.0", source: "lockfile", projects: ["agentsurface"], severity: severity)],
+                    : [.init(version: "1.0.0", source: "lockfile", projects: ["bakery-orders"], severity: severity)],
                 advisories: name == "next"
                     ? [.init(id: "GHSA-SAMPLE", summary: "Critical security advisory", severity: "CRITICAL", url: "https://github.com/advisories/GHSA-SAMPLE")]
                     : nil,
@@ -315,7 +315,7 @@ enum PreviewFixtures {
                 isInternal: false,
                 isCatalog: false,
                 worstSeverity: index.isMultiple(of: 11) ? .minor : .major,
-                versionSpread: [.init(version: "1.0.0", source: "lockfile", projects: ["agentsurface"], severity: .major)],
+                versionSpread: [.init(version: "1.0.0", source: "lockfile", projects: ["bakery-orders"], severity: .major)],
                 advisories: nil,
                 guidance: nil
             )

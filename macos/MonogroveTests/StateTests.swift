@@ -63,7 +63,7 @@ final class StateTests: XCTestCase {
         XCTAssertGreaterThan(full.packages.count, 600)
         XCTAssertLessThanOrEqual(interaction.packages.count, 24)
         XCTAssertLessThanOrEqual(interaction.availableProjects.count, 20)
-        XCTAssertTrue(interaction.availableProjects.contains { $0.name == "scaffold" })
+        XCTAssertTrue(interaction.availableProjects.contains { $0.name == "ski-school" })
         XCTAssertTrue(
             interaction.packages
                 .flatMap(\.versionSpread)
@@ -468,7 +468,7 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(partial.incompleteSummary, "Incomplete: 2 projects, 2 packages")
 
         coordinator.workspace.snapshot?.graph = DependencyGraph(coverage: [
-            .init(project: "scaffold", status: "missing", reason: nil)
+            .init(project: "ski-school", status: "missing", reason: nil)
         ])
         XCTAssertEqual(
             ReviewQueue(coordinator: coordinator, order: .severity).emptyFindingsSummary,
@@ -476,7 +476,7 @@ final class StateTests: XCTestCase {
         )
 
         coordinator.workspace.snapshot?.graph = DependencyGraph(coverage: [
-            .init(project: "scaffold", status: "checked", reason: nil)
+            .init(project: "ski-school", status: "checked", reason: nil)
         ])
         coordinator.workspace.snapshot?.advisoryChecks = [:]
         XCTAssertEqual(ReviewQueue(coordinator: coordinator, order: .severity).findingsCount, 0)
