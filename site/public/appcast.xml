@@ -31,6 +31,40 @@
     <description>Most recent updates to Monogrove</description>
     <language>en</language>
     <item>
+      <title>Version 0.4.7</title>
+      <pubDate>Tue, 29 Dec 2026 19:13:17 -0000</pubDate>
+      <sparkle:shortVersionString>0.4.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://monogrove.com/releases/Monogrove-0.4.7.dmg"
+        length="15122190"
+        type="application/octet-stream" />
+      <description><![CDATA[
+        <h2>Improvements</h2>
+        <ul>
+          <li><strong>Updates stay within what you reviewed.</strong> An update stops if a dependency file, a package manager setting or the list of packages in a workspace has changed since the dry run. Afterwards, Monogrove reports the version that was really installed.</li>
+          <li><strong>Yarn has to match the project's lockfile.</strong> Monogrove refuses to run Yarn 1 on a lockfile written by a later Yarn, or the other way round, because that would rewrite the whole file.</li>
+          <li><strong>Updates stay within one workspace.</strong> Monogrove refuses an update that would change a workspace it hasn't scanned, or one whose package patterns it can't read or package managers read differently. If your projects folder is itself part of a larger workspace, Monogrove asks you to choose that workspace's folder.</li>
+          <li><strong>The terminal app uses the same reviewed plans as the Mac app.</strong></li>
+          <li><strong>The update plan shows the whole Git status.</strong> It was squeezed into a narrow column.</li>
+        </ul>
+        <h2>Bug fixes</h2>
+        <ul>
+          <li><strong>Private package names are held back more reliably.</strong> Monogrove now works out where each package comes from in each project, from its lockfile and package manager settings. It doesn't look up a name that could be private. That includes a package one of your projects has, until a lockfile shows that it came from a registry.</li>
+          <li><strong>Security ratings match the installed version.</strong> Some findings showed a rating that belonged to another version.</li>
+          <li><strong>A pnpm security fix only changes the lockfile of the project you chose.</strong> In a project that wasn't a workspace, it could also update other projects in the folders below.</li>
+          <li><strong>Replaced packages are checked under their real name.</strong> A package swapped for another through overrides or resolutions was read as the original.</li>
+          <li><strong>Incomplete or outdated lockfiles are reported.</strong> They used to count as checked.</li>
+          <li><strong>pnpm catalogs are edited in place.</strong> The rest of the file, including comments, stays as it was.</li>
+          <li><strong>Commands report mistakes before doing any work.</strong> Errors are JSON when the output is piped, and <code>--yes=false</code> no longer counts as <code>--yes</code>.</li>
+        </ul>
+        <h2>Notes</h2>
+        <ul>
+          <li>Monogrove 0.4.7 requires macOS 26.0 or later.</li>
+        </ul>
+      ]]></description>
+    </item>
+    <item>
       <title>Version 0.4.6</title>
       <pubDate>Mon, 28 Dec 2026 19:37:35 -0000</pubDate>
       <sparkle:shortVersionString>0.4.6</sparkle:shortVersionString>
