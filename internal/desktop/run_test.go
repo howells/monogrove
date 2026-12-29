@@ -335,6 +335,7 @@ func TestAnEditMadeDuringARunStopsTheRestOfIt(t *testing.T) {
 func TestAPackageManagersOwnWorkspaceIsRespected(t *testing.T) {
 	const member = `{"packageManager":"pnpm@9.0.0","dependencies":{"lib":"^1.0.0"}}`
 	const packages = "packages:\n  - packages/*\n"
+	const lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      lib: {specifier: ^1.0.0, version: 1.0.0}\npackages:\n  lib@1.0.0: {}\nsnapshots:\n  lib@1.0.0: {}\n"
 	for name, files := range map[string]map[string]string{
 		"a pattern leads outside":     {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - ../other\n"},
 		"a brace leads outside":       {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - '{packages,..}/other'\n"},
@@ -342,12 +343,12 @@ func TestAPackageManagersOwnWorkspaceIsRespected(t *testing.T) {
 		"a choice in brackets":        {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - 'apps/@(one|two)'\n"},
 		"numbers in an exclusion":     {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - packages/*\n  - '!packages/test-{1..3}'\n"},
 		"pnpm leaves the package out": {"mono/package.json": "{}", "mono/pnpm-workspace.yaml": "packages:\n  - packages/*\n  - '!packages/web'\n", "mono/packages/web/package.json": member},
-		"the root has no manifest":    {"mono/web/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - '*'\n"},
 		"a member has a linked lock":  {"mono/package.json": member, "mono/pnpm-workspace.yaml": packages, "mono/packages/ui/package.json": member, "mono/packages/ui/pnpm-lock.yaml": "linked"},
 		"a workspace is in another":   {"mono/package.json": member, "mono/pnpm-workspace.yaml": "packages:\n  - tools/*\n", "mono/tools/web/package.json": member, "mono/tools/web/pnpm-workspace.yaml": packages},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeUpdate(t, "pnpm", "")
+			f.write(f.path("mono", "pnpm-lock.yaml"), lock)
 			for file, contents := range files {
 				f.write(f.path(file), contents)
 				if contents == "linked" {
@@ -361,6 +362,74 @@ func TestAPackageManagersOwnWorkspaceIsRespected(t *testing.T) {
 				t.Errorf("error = %v", err)
 			}
 		})
+	}
+}
+
+func TestAPackageItsManagerCountsElsewhereIsNotUpdated(t *testing.T) {
+	const lock = `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.0"}}}`
+	for name, files := range map[string]map[string]string{
+		"a choice in the pattern above":  {"package.json": `{"workspaces":["packages/@(ui|web)"]}`},
+		"numbers in the pattern above":   {"package.json": `{"workspaces":["packages/web-{1..3}"]}`},
+		"only pnpm's file lists it":      {"package.json": `{"packageManager":"npm@11.0.0"}`, "pnpm-workspace.yaml": "packages: ['packages/*']\n"},
+		"only Lerna's file lists it":     {"package.json": `{"packageManager":"npm@11.0.0"}`, "lerna.json": `{"packages":["packages/*"]}`},
+		"pnpm leaves out what npm lists": {"package.json": `{"packageManager":"pnpm@9.0.0","workspaces":["packages/*"]}`, "pnpm-workspace.yaml": "packages: ['apps/*']\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeUpdate(t, "npm", "", "packages/web")
+			f.write(f.path("packages", "web", "package-lock.json"), lock)
+			for file, contents := range files {
+				f.write(f.path(file), contents)
+			}
+			f.scan()
+			if _, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"}); !hasCode(err, ErrorCodeRefused) {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestAPackageThatCouldBeASiblingIsNotLookedUp(t *testing.T) {
+	const sibling = `{"name":"secret","version":"1.0.0"}`
+	for name, files := range map[string]map[string]string{
+		"a choice in the pattern":  {"mono/package.json": `{"workspaces":["apps/*","packages/@(ui|core)"]}`, "mono/packages/ui/package.json": sibling},
+		"numbers in the pattern":   {"mono/package.json": `{"workspaces":["apps/*","packages/lib-{1..3}"]}`, "mono/packages/lib-1/package.json": sibling},
+		"brackets in a name":       {"mono/package.json": `{"workspaces":["apps/*","packages/(internal)/*"]}`, "mono/packages/(internal)/ui/package.json": sibling},
+		"lists that differ":        {"mono/package.json": `{"workspaces":["apps/*","packages/*"]}`, "mono/pnpm-workspace.yaml": "packages: ['apps/*']\n", "mono/packages/ui/package.json": sibling},
+		"no manifest at the root":  {"mono/pnpm-workspace.yaml": "packages: ['apps/*','deep/down/packages/*']\n", "mono/deep/down/packages/ui/package.json": sibling},
+		"a hidden folder":          {"mono/package.json": `{"workspaces":["apps/*",".config/ui"]}`, "mono/.config/ui/package.json": sibling},
+		"a link to elsewhere":      {"mono/package.json": `{"workspaces":["apps/*","packages/*"]}`, "mono/packages/ui": "linked"},
+		"a workspace in a package": {"mono/package.json": `{"workspaces":["apps/*"]}`, "mono/apps/web/pnpm-workspace.yaml": "packages: ['packages/*']\n", "mono/apps/web/packages/ui/package.json": sibling},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeUpdate(t, "npm", "")
+			f.write(f.path("mono", "apps", "web", "package.json"), `{"dependencies":{"secret":"^1.0.0"}}`)
+			for file, contents := range files {
+				if contents == "linked" {
+					elsewhere := t.TempDir()
+					f.write(filepath.Join(elsewhere, "package.json"), sibling)
+					if err := errors.Join(os.MkdirAll(filepath.Dir(f.path(file)), 0o700), os.Symlink(elsewhere, f.path(file))); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				f.write(f.path(file), contents)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { t.Errorf("asked %s", r.URL) }))
+			defer server.Close()
+			f.service.reg = registry.New(registry.WithoutCache(), registry.WithBaseURL(server.URL))
+			f.service.adv = advisory.New(advisory.WithoutCache(), advisory.WithBaseURL(server.URL))
+			f.scan()
+		})
+	}
+}
+
+func TestAPnpmWorkspaceNeedsNoManifestAtItsRoot(t *testing.T) {
+	f := newFakeUpdate(t, "pnpm", "", "mono/web")
+	f.write(f.path("mono", "pnpm-workspace.yaml"), "packages: ['*']\n")
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if calls := f.read(f.calls); !strings.Contains(calls, "/mono/web add lib@2.0.0") {
+		t.Errorf("calls = %q", calls)
 	}
 }
 
@@ -463,6 +532,50 @@ func TestSettingsAboveTheProjectsFolderAreReviewedToo(t *testing.T) {
 	f.write(f.path(".yarnrc.yml"), "npmRegistryServer: https://elsewhere.invalid/\n")
 	if _, err := f.service.RunUpdate(t.Context(), req, nil); !hasCode(err, ErrorCodeStalePlan) || f.read(f.calls) != "" {
 		t.Errorf("error = %v, calls = %q", err, f.read(f.calls))
+	}
+}
+
+func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
+	target := UpdateTarget{Package: "lib", NewVersion: "2.0.0"}
+	const before = `{"name":"web","dependencies":{"lib":"^1.0.0","other":"1.0.0"}}`
+	for after, want := range map[string]bool{
+		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`:                     true,
+		`{"name":"web","dependencies":{"other":"1.0.0"},"devDependencies":{"lib":"2.0.0"}}`:  true,
+		`{"name":"web","dependencies":{"lib":"1.0.0","other":"1.0.0"}}`:                      false,
+		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.1.0"}}`:                     false,
+		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0","extra":"1.0.0"}}`:     false,
+		`{"name":"web","dependencies":{"other":"1.0.0"}}`:                                    false,
+		`{"name":"web","scripts":{"x":"y"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`: false,
+		`{`: false,
+	} {
+		if got := onlyUpdates(target, []byte(before), []byte(after)); got != want {
+			t.Errorf("onlyUpdates(%s) = %v", after, got)
+		}
+	}
+}
+
+func TestAnEditToTheSamePackageDuringACommandStopsTheNext(t *testing.T) {
+	f := newFakeUpdate(t, "npm", `[ "${PWD##*/}" = a ] && echo '{"dependencies":{"lib":"^2.0.0","extra":"1.0.0"}}' > package.json`, "mono/packages/a", "mono/packages/b")
+	f.write(f.path("mono", "package.json"), `{"workspaces":["packages/*"],"packageManager":"npm@11.0.0"}`)
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if calls := f.read(f.calls); strings.Contains(calls, "/b ") || calls == "" {
+		t.Errorf("calls = %q, want only a's", calls)
+	}
+}
+
+func TestARefreshIsNotExpectedToChangeAManifest(t *testing.T) {
+	root := t.TempDir()
+	manifest, lock := filepath.Join(root, "package.json"), filepath.Join(root, "pnpm-lock.yaml")
+	baseline := map[string]string{manifest: "reviewed", lock: "reviewed"}
+	for _, file := range []string{manifest, lock} {
+		if err := os.WriteFile(file, []byte(`{"dependencies":{"lib":"1.0.0"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordChanges(&UpdateTarget{Package: "lib", Path: root, Workspace: root, LockRefresh: true, NewVersion: "compatible refresh"}, nil, baseline, []string{root})
+	if baseline[manifest] != "reviewed" || baseline[lock] == "reviewed" {
+		t.Errorf("baseline = %v, want only the lockfile accepted", baseline)
 	}
 }
 

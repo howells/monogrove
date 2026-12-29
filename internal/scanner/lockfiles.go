@@ -350,12 +350,12 @@ func (y yarnLock) resolve(from, name, wanted string) string {
 // and what each one asks for.
 func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, error)) error {
 	manifests := []string{filepath.Join(root, "package.json")}
-	if patterns := findWorkspacePatterns(root, Yarn, readFile); len(patterns) > 0 {
+	if patterns := readWorkspacePatterns(root, readFile).of(Yarn); len(patterns) > 0 {
 		canonicalRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			return err
 		}
-		workspaces, _, err := expandWorkspace(context.Background(), canonicalRoot, canonicalRoot, patterns)
+		workspaces, _, _, err := expandWorkspace(context.Background(), canonicalRoot, canonicalRoot, patterns)
 		if err != nil {
 			return err
 		}

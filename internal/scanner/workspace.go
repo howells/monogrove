@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,44 +21,55 @@ type lernaConfig struct {
 	Packages []string `json:"packages"`
 }
 
-// findWorkspacePatterns reads workspace declarations from a project root.
-// Returns nil if the project isn't a monorepo. pnpm goes by pnpm-workspace.yaml,
-// and the others by package.json's `workspaces` field. Either is still a monorepo
-// to list when only the other's file is there, or lerna.json.
-func findWorkspacePatterns(projectDir string, manager PackageManager, readFile func(string) ([]byte, error)) []string {
+// workspacePatterns are the packages a folder says are in its workspace. Each
+// package manager goes by one of these lists, but a folder can have several.
+type workspacePatterns struct{ manifest, pnpm, lerna []string }
+
+func readWorkspacePatterns(dir string, readFile func(string) ([]byte, error)) workspacePatterns {
+	// A file that can't be parsed is reported with the project it belongs to.
 	var manifest packageJSON
-	if data, err := readFile(filepath.Join(projectDir, "package.json")); err == nil {
-		_ = json.Unmarshal(data, &manifest) // reported when the project is parsed
+	if data, err := readFile(filepath.Join(dir, "package.json")); err == nil {
+		_ = json.Unmarshal(data, &manifest)
 	}
 	var pnpm pnpmWorkspaceFile
-	if data, err := readFile(filepath.Join(projectDir, "pnpm-workspace.yaml")); err == nil {
+	if data, err := readFile(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
 		_ = yaml.Unmarshal(data, &pnpm)
 	}
 	var lerna lernaConfig
-	if data, err := readFile(filepath.Join(projectDir, "lerna.json")); err == nil {
+	if data, err := readFile(filepath.Join(dir, "lerna.json")); err == nil {
 		_ = json.Unmarshal(data, &lerna)
 	}
-	declared := [][]string{manifest.WorkspacePatterns(), pnpm.Packages, lerna.Packages}
+	return workspacePatterns{manifest.WorkspacePatterns(), pnpm.Packages, lerna.Packages}
+}
+
+// of returns the list a package manager goes by.
+func (p workspacePatterns) of(manager PackageManager) []string {
 	if manager == PNPM {
-		declared[0], declared[1] = declared[1], declared[0]
+		return p.pnpm
 	}
-	for _, patterns := range declared {
-		if len(patterns) > 0 {
-			return patterns
-		}
-	}
-	return nil
+	return p.manifest
+}
+
+// all returns every list that isn't empty. A package in any of them can be one
+// that was never published.
+func (p workspacePatterns) all() [][]string {
+	return slices.DeleteFunc([][]string{p.manifest, p.pnpm, p.lerna}, func(patterns []string) bool { return len(patterns) == 0 })
 }
 
 // expandWorkspace returns the package.json of every package that a workspace's
 // patterns include, and of those that a later pattern leaves out again. It only
-// looks inside monorepoRoot, which must have no symlinks in its path.
-func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) (members, excluded []string, err error) {
+// looks inside monorepoRoot, which must have no symlinks in its path. unlisted is
+// a pattern or folder that can stand for packages missing from the others, if any.
+func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, patterns []string) (members, excluded []string, unlisted string, err error) {
 	included := map[string]bool{} // by folder, relative to monorepoRoot
 	var folders []string          // in the order they were found
 	for _, pattern := range patterns {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
+		}
+		if !readablePattern(strings.TrimPrefix(pattern, "!")) {
+			unlisted = cmp.Or(unlisted, pattern)
+			continue
 		}
 		if exclusion, ok := strings.CutPrefix(pattern, "!"); ok {
 			exclusion = path.Clean(exclusion)
@@ -66,9 +78,6 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 					included[folder] = false
 				}
 			}
-			continue
-		}
-		if !readablePattern(pattern) {
 			continue
 		}
 		err := doublestar.GlobWalk(os.DirFS(monorepoRoot), path.Clean(pattern), func(folder string, entry fs.DirEntry) error {
@@ -88,20 +97,25 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			return nil
 		}, doublestar.WithNoHidden(), doublestar.WithNoFollow())
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 	}
 	for _, folder := range folders {
-		manifest, ok := canonicalRegularFile(scanRoot, filepath.Join(monorepoRoot, folder, "package.json"))
+		file := filepath.Join(monorepoRoot, folder, "package.json")
+		manifest, ok := canonicalRegularFile(scanRoot, file)
 		switch {
 		case !ok:
+			// The folder can be a link to a package somewhere else.
+			if _, err := os.Stat(file); err == nil && included[folder] {
+				unlisted = cmp.Or(unlisted, folder)
+			}
 		case included[folder]:
 			members = append(members, manifest)
 		default:
 			excluded = append(excluded, manifest)
 		}
 	}
-	return members, excluded, nil
+	return members, excluded, unlisted, nil
 }
 
 // readablePattern reports whether Monogrove can match a pattern the way package
@@ -111,20 +125,17 @@ func readablePattern(pattern string) bool {
 	return pattern != "" && !path.IsAbs(pattern) && !strings.Contains(pattern, "..") && !strings.Contains(pattern, "(") && doublestar.ValidatePattern(pattern)
 }
 
-// UnreadablePattern returns the first of a workspace's patterns that Monogrove
-// can't match, so can't tell which packages it includes or leaves out. It is ""
-// when there is none.
-func UnreadablePattern(root string, manager PackageManager) string {
-	for _, pattern := range findWorkspacePatterns(root, manager, os.ReadFile) {
-		if !readablePattern(strings.TrimPrefix(pattern, "!")) {
-			return pattern
-		}
-	}
-	return ""
+// UnreadableWorkspaceError means that Monogrove can't tell which packages are in
+// a workspace.
+type UnreadableWorkspaceError struct{ Root, Pattern string }
+
+func (e *UnreadableWorkspaceError) Error() string {
+	return fmt.Sprintf("Monogrove can't tell which packages %q matches in the workspace in %s", e.Pattern, e.Root)
 }
 
-// Workspaces answers which packages belong together, by reading each workspace
-// once. Folders must have no symlinks in their path.
+// Workspaces answers which packages a package manager counts as belonging
+// together, by reading each workspace once. Folders must have no symlinks in
+// their path.
 type Workspaces struct {
 	members map[lockfileKey][]string
 }
@@ -133,15 +144,19 @@ type Workspaces struct {
 func NewWorkspaces() *Workspaces { return &Workspaces{members: map[lockfileKey][]string{}} }
 
 // Members returns the package.json of every package in the workspace at root, in
-// order. There are none when it isn't a workspace.
+// order. There are none when it isn't a workspace. The error is an
+// UnreadableWorkspaceError when that can't be told.
 func (w *Workspaces) Members(ctx context.Context, root string, manager PackageManager) ([]string, error) {
 	key := lockfileKey{root, manager}
 	if members, ok := w.members[key]; ok {
 		return members, nil
 	}
-	members, _, err := expandWorkspace(ctx, root, root, findWorkspacePatterns(root, manager, os.ReadFile))
+	members, _, unlisted, err := expandWorkspace(ctx, root, root, readWorkspacePatterns(root, os.ReadFile).of(manager))
 	if err != nil {
 		return nil, err
+	}
+	if unlisted != "" {
+		return nil, &UnreadableWorkspaceError{root, unlisted}
 	}
 	slices.Sort(members)
 	w.members[key] = members
@@ -175,16 +190,15 @@ func (w *Workspaces) RootOf(ctx context.Context, dir string, manager PackageMana
 // refusePartOfWorkspace returns an error if a workspace above root has packages in
 // it. Which of them are private, and where they come from, is only known there.
 func refusePartOfWorkspace(ctx context.Context, root string) error {
-	workspaces := NewWorkspaces()
 	for folder := root; folder != filepath.Dir(folder); {
 		folder = filepath.Dir(folder)
-		for _, manager := range []PackageManager{NPM, PNPM} { // they can be declared apart
-			members, err := workspaces.Members(ctx, folder, manager)
+		for _, patterns := range readWorkspacePatterns(folder, os.ReadFile).all() {
+			members, _, unlisted, err := expandWorkspace(ctx, folder, folder, patterns)
 			if err != nil {
 				return err
 			}
 			inside := func(manifest string) bool { return pathWithinRoot(root, manifest) }
-			if slices.ContainsFunc(members, inside) || UnreadablePattern(folder, manager) != "" {
+			if slices.ContainsFunc(members, inside) || unlisted != "" {
 				return fmt.Errorf("%s is part of the workspace in %s; choose that folder instead", root, folder)
 			}
 		}

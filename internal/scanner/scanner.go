@@ -123,6 +123,7 @@ type Dependency struct {
 	Severity     UpdateSeverity // How urgent is the update (filled in later)
 	IsInternal   bool           // true when it is installed from a registry and one of the scanned projects publishes it
 	Unpublished  bool           // true when it comes from a workspace, folder, Git or a download, not a registry
+	Doubt        string         // why it may be a private package on this Mac although it looks published, if it may
 	// pnpm catalog protocol. When the manifest range is "catalog:" (or
 	// "catalog:<name>"), the real range lives centrally in the workspace's
 	// pnpm-workspace.yaml and is shared by every consuming package.
@@ -501,10 +502,10 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		catalogs: make(map[string]*catalogData),
 	}
 
-	// Find all top-level package.json files (within MaxDepth, ignoring node_modules)
-	rootManifests, err := s.findManifests(ctx, root)
+	// Find all top-level projects (within MaxDepth, ignoring node_modules)
+	folders, err := s.findProjectFolders(ctx, root)
 	if err != nil {
-		return nil, fmt.Errorf("finding manifests: %w", err)
+		return nil, fmt.Errorf("finding projects: %w", err)
 	}
 
 	var manifests []manifestEntry
@@ -524,27 +525,43 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	// Standalone projects are added last: when the scan root is itself a
 	// monorepo, its workspaces are also found on their own.
 	standalone := []string{}
-	for _, rootManifest := range rootManifests {
+	unreadable := map[string]*UnreadableWorkspaceError{} // by the workspace's folder
+	var skipped []SkippedManifest
+	visited := map[string]bool{}
+	for len(folders) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		projectDir := filepath.Dir(rootManifest)
-		patterns := findWorkspacePatterns(projectDir, detectPackageManager(projectDir, state.readFile), state.readFile)
-		if len(patterns) == 0 {
-			standalone = append(standalone, rootManifest)
+		projectDir := folders[0]
+		folders = folders[1:]
+		if visited[projectDir] {
+			continue
+		}
+		visited[projectDir] = true
+		manifest := filepath.Join(projectDir, "package.json")
+		lists := readWorkspacePatterns(projectDir, state.readFile).all()
+		if len(lists) == 0 {
+			standalone = append(standalone, manifest)
 			continue
 		}
 		// Monorepo: add the root itself (it usually has dev tools), then
 		// expand workspace patterns and add each workspace package.json.
-		addManifest(rootManifest, projectDir)
-		members, excluded, err := expandWorkspace(ctx, root, projectDir, patterns)
-		if err != nil {
-			return nil, err
+		addManifest(manifest, projectDir)
+		for _, patterns := range lists {
+			members, excluded, unlisted, err := expandWorkspace(ctx, root, projectDir, patterns)
+			if err != nil {
+				return nil, err
+			}
+			for _, member := range members {
+				addManifest(member, projectDir)
+				folders = append(folders, filepath.Dir(member)) // it can be a workspace too
+			}
+			standalone = append(standalone, excluded...)
+			if unlisted != "" && unreadable[projectDir] == nil {
+				unreadable[projectDir] = &UnreadableWorkspaceError{projectDir, unlisted}
+				skipped = append(skipped, newSkippedManifest(root, manifest, unreadable[projectDir]))
+			}
 		}
-		for _, member := range members {
-			addManifest(member, projectDir)
-		}
-		standalone = append(standalone, excluded...)
 	}
 	for _, manifest := range standalone {
 		addManifest(manifest, "")
@@ -561,7 +578,6 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		jobs    = make(chan manifestEntry)
 		results = make(chan Project, len(manifests))
 		mu      sync.Mutex
-		skipped []SkippedManifest
 	)
 	for range workerCount() {
 		wg.Add(1)
@@ -616,6 +632,7 @@ sendLoop:
 	makeNamesUnique(root, projects)
 	markWorkspaceDependencies(projects)
 	markInternalDependencies(projects)
+	markDoubtfulDependencies(projects, unreadable)
 
 	totalDeps, uniqueDeps := CountDependencies(projects)
 	elapsed := time.Since(start)
@@ -683,10 +700,11 @@ func workerCount() int {
 	return workers
 }
 
-// findManifests walks the root directory and returns paths to all package.json
-// files, skipping node_modules and hidden directories.
-func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, error) {
-	var manifests []string
+// findProjectFolders walks the root directory and returns the folders that have a
+// package.json or, since pnpm's workspaces need none, a pnpm-workspace.yaml. It
+// skips node_modules and hidden directories.
+func (s *Scanner) findProjectFolders(ctx context.Context, root string) ([]string, error) {
+	var folders []string
 
 	// Cache of "is this a grouping directory?" answers, keyed by absolute path,
 	// so we stat each candidate parent for its package.json at most once.
@@ -746,14 +764,14 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 			}
 		}
 
-		if d.Name() != "package.json" {
+		if d.Name() != "package.json" && d.Name() != "pnpm-workspace.yaml" {
 			return nil
 		}
 
 		// Manifests within the normal flat depth are always projects.
 		if level <= s.MaxDepth {
-			if manifest, ok := canonicalRegularFile(root, path); ok {
-				manifests = append(manifests, manifest)
+			if file, ok := canonicalRegularFile(root, path); ok {
+				folders = append(folders, filepath.Dir(file))
 			}
 			return nil
 		}
@@ -761,15 +779,15 @@ func (s *Scanner) findManifests(ctx context.Context, root string) ([]string, err
 		// One level deeper: keep it only when it lives inside a grouping
 		// directory (its grandparent has no package.json of its own).
 		if level == s.MaxDepth+1 && isGrouping(filepath.Dir(filepath.Dir(path))) {
-			if manifest, ok := canonicalRegularFile(root, path); ok {
-				manifests = append(manifests, manifest)
+			if file, ok := canonicalRegularFile(root, path); ok {
+				folders = append(folders, filepath.Dir(file))
 			}
 		}
 
 		return nil
 	})
 
-	return manifests, err
+	return folders, err
 }
 
 // isGroupingDir reports whether dir collects projects without being one itself,
@@ -862,6 +880,28 @@ func markWorkspaceDependencies(projects []Project) {
 			dep := &projects[i].Dependencies[j]
 			if dep.Source != VersionSourceLockfile && members[member{projects[i].MonorepoRoot, dep.Name}] {
 				dep.Unpublished = true
+			}
+		}
+	}
+}
+
+// markDoubtfulDependencies finds the packages that could be a private one on this
+// Mac: no lockfile shows that they came from a registry, and either a project has
+// that name or the workspace has packages that can't be listed.
+func markDoubtfulDependencies(projects []Project, unreadable map[string]*UnreadableWorkspaceError) {
+	for i := range projects {
+		var workspace *UnreadableWorkspaceError
+		for dir := projects[i].Path; workspace == nil && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			workspace = unreadable[dir]
+		}
+		for j := range projects[i].Dependencies {
+			dep := &projects[i].Dependencies[j]
+			switch {
+			case dep.Unpublished || dep.Source == VersionSourceLockfile:
+			case workspace != nil:
+				dep.Doubt = workspace.Error()
+			case dep.IsInternal:
+				dep.Doubt = "one of your projects has this name, and no lockfile shows that this one comes from a registry"
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -87,7 +88,11 @@ func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.Resolve
 	for _, project := range projects {
 		for _, dep := range project.Dependencies {
 			name := dep.RegistryPackageName()
-			if !dep.Unpublished && !installed[use{project.Path, name}] {
+			switch {
+			case dep.Unpublished || installed[use{project.Path, name}]:
+			case dep.Doubt != "":
+				add(name, claim{source{signedIn: true, err: errors.New(dep.Doubt)}, false})
+			default:
 				add(name, claim{configs[project.Path].sourceOf(name, "", scanner.PublicRegistry), false})
 			}
 		}

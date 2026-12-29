@@ -62,12 +62,9 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	}
 	plan.Members = map[string]string{}
 	for root, manager := range roots {
-		if pattern := scanner.UnreadablePattern(root, manager); pattern != "" {
-			return newServiceError(ErrorCodeRefused, "Monogrove can't tell which packages %q matches in the workspace in %s; update it with its package manager", pattern, root)
-		}
 		members, err := workspaces.Members(ctx, root, manager)
 		if err != nil {
-			return err
+			return refuseUnreadable(err)
 		}
 		plan.Members[root] = membersHash(members)
 		for _, manifest := range members {
@@ -160,17 +157,36 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	return nil
 }
 
-// checkOwner refuses a target that its package manager would count as part of
-// another workspace, because it would change that one too.
+// refuseUnreadable says what to do about a workspace whose packages can't be told.
+func refuseUnreadable(err error) error {
+	if unreadable := (*scanner.UnreadableWorkspaceError)(nil); errors.As(err, &unreadable) {
+		return newServiceError(ErrorCodeRefused, "%v; update it with its package manager", err)
+	}
+	return err
+}
+
+// checkOwner refuses a target unless its package manager would count it as part of
+// the workspace that was scanned, because it would change another one otherwise.
 func checkOwner(ctx context.Context, workspaces *scanner.Workspaces, target UpdateTarget) error {
+	manager := packageManagerFromString(target.PackageManager)
 	for _, dir := range []string{target.Path, target.Workspace} {
-		root, err := workspaces.RootOf(ctx, dir, packageManagerFromString(target.PackageManager))
+		root, err := workspaces.RootOf(ctx, dir, manager)
 		if err != nil {
-			return err
+			return refuseUnreadable(err)
 		}
 		if root != target.Workspace {
 			return newServiceError(ErrorCodeRefused, "%s would update the workspace in %s, not the one in %s that was scanned; update it with its package manager", target.PackageManager, root, target.Workspace)
 		}
+	}
+	if target.Path == target.Workspace {
+		return nil
+	}
+	members, err := workspaces.Members(ctx, target.Workspace, manager)
+	if err != nil {
+		return refuseUnreadable(err)
+	}
+	if !slices.Contains(members, filepath.Join(target.Path, "package.json")) {
+		return newServiceError(ErrorCodeRefused, "%s leaves %s out of the workspace in %s; update it with its package manager", target.PackageManager, target.Path, target.Workspace)
 	}
 	return nil
 }
@@ -240,7 +256,7 @@ func checkBaseline(ctx context.Context, projectsFolder string, plan *UpdatePlan,
 		}
 		members, err := workspaces.Members(ctx, target.Workspace, packageManagerFromString(target.PackageManager))
 		if err != nil {
-			return err
+			return refuseUnreadable(err)
 		}
 		if membersHash(members) != plan.Members[target.Workspace] {
 			return newServiceError(ErrorCodeStalePlan, "packages were added to or removed from %s since the dry run; run a new dry run", target.Workspace)

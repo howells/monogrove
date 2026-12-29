@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/howells/monogrove/internal/scanner"
@@ -82,9 +84,10 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 			break
 		}
 		progress(UpdateProgress{Package: target.Package, Done: i, Total: run.Count, Current: &target})
+		manifest, _ := os.ReadFile(filepath.Join(target.Path, "package.json")) // the run checks that it's the reviewed one
 		// If no command ran, any other change is someone else's, and wasn't reviewed.
 		if runTarget(ctx, root, plan, &target) {
-			recordChanges(&target, plan.Baseline, workspaces)
+			recordChanges(&target, manifest, plan.Baseline, workspaces)
 		}
 		budget.apply(&target)
 		run.Projects = append(run.Projects, target)

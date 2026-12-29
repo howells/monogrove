@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/cache"
@@ -33,21 +35,28 @@ func (t UpdateTarget) versionBefore(project string) string {
 }
 
 // recordChanges lists the files an update changed. What a package manager is
-// expected to change becomes what the next update expects to find: the lockfile, the
-// target's own package.json and, for a lockfile refresh, that of any package with
-// the dependency. Changes to settings, other packages or other workspaces were not
-// reviewed, so they stay unexpected and stop what they affect.
-func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces []string) {
+// expected to change becomes what the next update expects to find: the lockfile
+// and the version of the package in the target's own package.json, given as it was
+// before. Any other change was not reviewed, so it stays unexpected and stops what
+// it affects.
+func recordChanges(target *UpdateTarget, manifest []byte, baseline map[string]string, workspaces []string) {
 	for file, before := range baseline {
-		if after, err := dependencyHash(file); err == nil && after != before {
-			target.ChangedFiles = append(target.ChangedFiles, file)
-			expected := slices.Contains(managedFiles, filepath.Base(file)) &&
-				(filepath.Base(file) != "package.json" || filepath.Dir(file) == target.Path ||
-					target.LockRefresh && declares(file, target.Package))
-			if expected && workspaceOf(file, workspaces) == target.Workspace {
-				baseline[file] = after
+		after, err := dependencyHash(file)
+		if err != nil || after == before {
+			continue
+		}
+		target.ChangedFiles = append(target.ChangedFiles, file)
+		if workspaceOf(file, workspaces) != target.Workspace || !slices.Contains(managedFiles, filepath.Base(file)) {
+			continue
+		}
+		if filepath.Base(file) == "package.json" {
+			now, err := os.ReadFile(file)
+			if err != nil || scanner.InputHash(now) != after || scanner.InputHash(manifest) != before ||
+				filepath.Dir(file) != target.Path || !onlyUpdates(*target, manifest, now) {
+				continue
 			}
 		}
+		baseline[file] = after
 	}
 	sort.Strings(target.ChangedFiles)
 	target.ChangedFiles = slices.Compact(target.ChangedFiles)
@@ -56,26 +65,34 @@ func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces 
 	}
 }
 
-// declares reports whether a package.json lists a package as a dependency.
-func declares(file, name string) bool {
-	data, err := os.ReadFile(file)
-	if err != nil {
+// onlyUpdates reports whether the one difference between two versions of a
+// package.json is that the target's package has its new version.
+func onlyUpdates(target UpdateTarget, before, after []byte) bool {
+	var was, is map[string]any
+	if json.Unmarshal(before, &was) != nil || json.Unmarshal(after, &is) != nil {
 		return false
 	}
-	var manifest struct {
-		Dependencies         map[string]string `json:"dependencies"`
-		DevDependencies      map[string]string `json:"devDependencies"`
-		OptionalDependencies map[string]string `json:"optionalDependencies"`
-	}
-	if json.Unmarshal(data, &manifest) != nil {
-		return false
-	}
-	for _, dependencies := range []map[string]string{manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies} {
-		if _, ok := dependencies[name]; ok {
-			return true
+	updated := false
+	for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
+		old, _ := was[section].(map[string]any)
+		current, _ := is[section].(map[string]any)
+		if wanted, ok := current[target.Package].(string); ok && wanted != old[target.Package] {
+			if !strings.Contains(wanted, target.NewVersion) {
+				return false
+			}
+			updated = true
+		}
+		delete(old, target.Package)
+		delete(current, target.Package)
+		// Moving the package can leave a section empty, or add one.
+		if len(old) == 0 {
+			delete(was, section)
+		}
+		if len(current) == 0 {
+			delete(is, section)
 		}
 	}
-	return false
+	return updated && reflect.DeepEqual(was, is)
 }
 
 // managedFiles are the ones a package manager rewrites when it updates a package.

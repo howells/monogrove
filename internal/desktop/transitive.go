@@ -23,7 +23,7 @@ func refreshCommand(pm, name string) (updater.Command, error) {
 	case "npm":
 		return updater.Command{Name: "npm", Args: []string{"update", name}}, nil
 	case "pnpm":
-		return updater.Command{Name: "pnpm", Args: []string{"--recursive", "update", name, "--depth", "100"}}, nil
+		return updater.Command{Name: "pnpm", Args: []string{"--recursive", "update", name, "--depth", "100", "--no-save"}}, nil
 	}
 	return updater.Command{}, errors.New("transitive packages can only be updated with npm or pnpm")
 }
