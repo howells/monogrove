@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,10 +38,11 @@ func (t UpdateTarget) versionBefore(project string) string {
 
 // recordChanges lists the files an update changed. What a package manager is
 // expected to change becomes what the next update expects to find: the lockfile
-// and the version of the package in the target's own package.json, given as it was
+// and the version of the package in the target's own package.json. Yarn also
+// tidies the others in the workspace. manifests has each of them as it was
 // before. Any other change was not reviewed, so it stays unexpected and stops what
 // it affects.
-func recordChanges(target *UpdateTarget, manifest []byte, baseline map[string]string, workspaces []string) {
+func recordChanges(target *UpdateTarget, manifests map[string][]byte, baseline map[string]string, workspaces []string) {
 	for file, before := range baseline {
 		after, err := dependencyHash(file)
 		if err != nil || after == before {
@@ -52,8 +54,12 @@ func recordChanges(target *UpdateTarget, manifest []byte, baseline map[string]st
 		}
 		if filepath.Base(file) == "package.json" {
 			now, err := os.ReadFile(file)
-			if err != nil || scanner.InputHash(now) != after || scanner.InputHash(manifest) != before ||
-				filepath.Dir(file) != target.Path || !onlyUpdates(*target, manifest, now) {
+			expected := UpdateTarget{} // nothing
+			if filepath.Dir(file) == target.Path {
+				expected = *target
+			}
+			if err != nil || scanner.InputHash(now) != after || scanner.InputHash(manifests[file]) != before ||
+				!onlyUpdates(expected, manifests[file], now) {
 				continue
 			}
 		}
@@ -97,13 +103,18 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 		}
 		delete(old, target.Package)
 		delete(current, target.Package)
+	}
+	for _, manifest := range []map[string]any{was, is} {
+		// Yarn rewrites these. They don't change what gets installed.
+		delete(manifest, "bin")
+		if manifest["private"] == false {
+			delete(manifest, "private")
+		}
 		// Moving the package can leave a section empty, or add one.
-		if len(old) == 0 {
-			delete(was, section)
-		}
-		if len(current) == 0 {
-			delete(is, section)
-		}
+		maps.DeleteFunc(manifest, func(_ string, value any) bool {
+			section, ok := value.(map[string]any)
+			return ok && len(section) == 0
+		})
 	}
 	return had == has && reflect.DeepEqual(was, is)
 }

@@ -646,6 +646,9 @@ func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
 		{"2.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0","extra":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","dependencies":{"other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","scripts":{"x":"y"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","private":true,"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","bin":"./x.js","resolutions":{},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, true},
+		{"2.0.0", `{"name":"web","resolutions":{"other":"2.0.0"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{`, false},
 	} {
 		if got := onlyUpdates(UpdateTarget{Package: "lib", NewVersion: tc.version}, []byte(before), []byte(tc.after)); got != tc.want {
@@ -727,6 +730,17 @@ func TestAnotherPackageEditedDuringACommandStopsTheNext(t *testing.T) {
 	f.run(f.plan(UpdateRequest{Package: "lib"}))
 	if calls := f.read(f.calls); strings.Contains(calls, "/b ") || calls == "" {
 		t.Errorf("calls = %q, want only a's", calls)
+	}
+}
+
+func TestReformattingAnotherManifestDoesNotStopTheNext(t *testing.T) {
+	f := newFakeUpdate(t, "npm", `[ "${PWD##*/}" = a ] && printf '{\n  "dependencies": {\n    "lib": "^1.0.0"\n  }\n}\n' > ../b/package.json`, "mono/packages/a", "mono/packages/b")
+	f.write(f.path("mono", "package.json"), `{"workspaces":["packages/*"],"packageManager":"npm@11.0.0"}`)
+	f.write(f.path("mono", "packages", "b", "package.json"), `{"private":false,"devDependencies":{},"dependencies":{"lib":"^1.0.0"}}`)
+	f.scan()
+	f.run(f.plan(UpdateRequest{Package: "lib"}))
+	if calls := f.read(f.calls); !strings.Contains(calls, "/b ") {
+		t.Errorf("calls = %q, want both", calls)
 	}
 }
 

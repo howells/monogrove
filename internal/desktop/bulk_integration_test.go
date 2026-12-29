@@ -3,10 +3,12 @@ package desktop
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +131,89 @@ func TestBulkUpdatesThroughRealPackageManagers(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Yarn 4 also tidies the other manifests in the workspace.
+func TestBulkUpdatesInARealWorkspace(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COREPACK_HOME", cmp.Or(os.Getenv("COREPACK_HOME"), filepath.Join(home, ".cache", "node", "corepack")))
+	t.Setenv("HOME", t.TempDir()) // for its settings
+	for _, manager := range []string{"npm", "pnpm", "bun", "yarn@1.22.22", "yarn@4.9.2"} {
+		t.Run(manager, func(t *testing.T) {
+			name, version, pinned := strings.Cut(manager, "@")
+			pin := ""
+			if pinned {
+				pin = `"packageManager":"` + manager + `",`
+			}
+			address := startRegistry(t)
+			root := t.TempDir()
+			manifests := map[string]string{
+				"package.json":            `{` + pin + `"private":true,"name":"mono","workspaces":["packages/*","examples/*","!packages/other"],"devDependencies":{},"dependencies":{"two":"1.0.0","one":"1.0.0"}}`,
+				"packages/a/package.json": `{"version":"1.0.0","name":"a","dependencies":{"two":"1.0.0","one":"1.0.0"}}`,
+				"packages/b/package.json": `{"name":"b","version":"1.0.0","bin":{"b":"./b.js"},"dependencies":{"two":"1.0.0"},"devDependencies":{"one":"1.0.0"}}`,
+			}
+			write := func(files map[string]string) {
+				for file, contents := range files {
+					file = filepath.Join(root, "mono", file)
+					if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte(contents), 0o600)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			call := func(arg string) string {
+				command := exec.CommandContext(t.Context(), name, arg)
+				command.Dir = filepath.Join(root, "mono")
+				out, err := command.CombinedOutput()
+				if err != nil && arg == "install" {
+					t.Fatalf("install: %v %s", err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			write(manifests)
+			write(map[string]string{
+				".npmrc":      "registry=" + address + "\naudit=false\nfund=false\n",
+				".yarnrc.yml": "npmRegistryServer: " + address + "\nunsafeHttpWhitelist: ['127.0.0.1']\nnodeLinker: node-modules\nenableTelemetry: false\nenableGlobalCache: false\nenableImmutableInstalls: false\n",
+			})
+			switch name {
+			case "yarn":
+				write(map[string]string{"yarn.lock": ""})
+			case "pnpm":
+				write(map[string]string{"pnpm-workspace.yaml": "packages: ['packages/*','examples/*','!packages/other']\n"})
+			}
+			if _, err := exec.LookPath(name); err != nil {
+				t.Skip(name + " is not installed")
+			}
+			if got := call("--version"); pinned && got != version {
+				t.Skipf("%s isn't available: %s", manager, got)
+			}
+			call("install")
+			write(manifests)
+			s := NewService(root)
+			s.reg = registry.New(registry.WithBaseURL(address), registry.WithoutCache(), registry.WithNPMConfigFromRoot(root))
+			s.adv = advisory.New(advisory.WithBaseURL(address), advisory.WithoutCache())
+			if _, err := s.Load(t.Context(), nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			req := ProjectUpdateRequest{Projects: []string{"mono/packages/a", "mono/packages/b"}, Strategy: StrategyLatest}
+			plan, err := s.DryRunProjectUpdateAll(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.PlanID = plan.PlanID
+			run, err := s.RunProjectUpdateAll(t.Context(), req, nil)
+			if err != nil || plan.Count != 4 {
+				t.Fatalf("%d planned, %v", plan.Count, err)
+			}
+			for _, target := range run.Projects {
+				if !target.Success {
+					t.Errorf("%s in %s: %s", target.Package, target.Path, target.Error)
+				}
+			}
+		})
 	}
 }
 
