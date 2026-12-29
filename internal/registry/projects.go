@@ -131,8 +131,7 @@ func (c *Client) registryFor(packageName string) string { return c.sourceOf(pack
 // every folder above it.
 func (c *Client) projectConfig(shared npmConfig, project scanner.Project) npmConfig {
 	cfg := shared.clone()
-	home, err := os.UserHomeDir()
-	if err == nil && c.rootDir != "" {
+	if home, err := os.UserHomeDir(); err == nil && c.rootDir != "" {
 		switch project.PackageManager {
 		case scanner.Yarn:
 			cfg.readYarnConfig(home)
@@ -140,14 +139,7 @@ func (c *Client) projectConfig(shared npmConfig, project scanner.Project) npmCon
 			cfg.readBunConfig(filepath.Join(home, ".bunfig.toml"))
 		}
 	}
-	top := project.MonorepoRoot
-	if c.rootDir != "" {
-		top = "/" // the scanned folder can be part of a workspace itself
-	}
-	for _, dir := range scanner.FoldersDownTo(top, project.Path) {
-		if dir == home {
-			continue // read already, as the user's own settings
-		}
+	for _, dir := range scanner.SettingsFolders(project.Path) {
 		cfg.readNPMRC(filepath.Join(dir, ".npmrc"), false)
 		switch project.PackageManager {
 		case scanner.PNPM:

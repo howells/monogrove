@@ -38,7 +38,7 @@ func TestDetectPackageManager(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, tt.file), []byte("lock"), 0o644); err != nil {
 				t.Fatalf("WriteFile returned error: %v", err)
 			}
-			if got := detectPackageManager(dir, dir, os.ReadFile); got != tt.want {
+			if got := detectPackageManager(dir, os.ReadFile); got != tt.want {
 				t.Fatalf("detectPackageManager = %v, want %v", got, tt.want)
 			}
 		})
@@ -71,7 +71,7 @@ func TestDetectPackageManagerHonorsCorepackField(t *testing.T) {
 				"name": "ll1",
 				"packageManager": "`+tc.spec+`"
 			}`)
-			if got := detectPackageManager(dir, dir, os.ReadFile); got != tc.want {
+			if got := detectPackageManager(dir, os.ReadFile); got != tc.want {
 				t.Fatalf("detectPackageManager = %v, want %v", got, tc.want)
 			}
 		})
@@ -92,7 +92,7 @@ func TestDetectPackageManagerFieldOverridesLockfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte("{}"), 0o644); err != nil {
 		t.Fatalf("WriteFile returned error: %v", err)
 	}
-	if got := detectPackageManager(dir, dir, os.ReadFile); got != Bun {
+	if got := detectPackageManager(dir, os.ReadFile); got != Bun {
 		t.Fatalf("detectPackageManager = %v, want %v (Corepack field should win over lockfile)", got, Bun)
 	}
 }

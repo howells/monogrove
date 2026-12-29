@@ -42,11 +42,11 @@ func TestDirtyDependencyFilesBlockButUnrelatedChangesDoNot(t *testing.T) {
 	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial")
 	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("unrelated"), 0600)
 	files := map[string]string{filepath.Join(root, "package.json"): ""}
-	if err := checkDependencyGit(context.Background(), files); err != nil {
+	if err := checkDependencyGit(context.Background(), root, files); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(root, "package.json"), []byte("{ }"), 0600)
-	if err := checkDependencyGit(context.Background(), files); err == nil {
+	if err := checkDependencyGit(context.Background(), root, files); err == nil {
 		t.Fatal("dirty dependency file accepted")
 	}
 }

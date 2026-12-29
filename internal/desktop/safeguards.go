@@ -32,7 +32,7 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	}
 	files := map[string]string{}
 	impacted := map[string]bool{}
-	roots := map[string]bool{}
+	roots := map[string]scanner.PackageManager{}
 	for i := range plan.Projects {
 		target := &plan.Projects[i]
 		target.Workspace = target.Path
@@ -41,15 +41,15 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 				target.Workspace = workspaceRoot(p)
 			}
 		}
-		roots[target.Workspace] = true
-		for _, folder := range scanner.FoldersDownTo(result.Scan.RootDir, target.Path) {
+		roots[target.Workspace] = packageManagerFromString(target.PackageManager)
+		for _, folder := range scanner.SettingsFolders(target.Path) {
 			for _, name := range scanner.SettingsFiles {
 				files[filepath.Join(folder, name)] = ""
 			}
 		}
 	}
 	for _, p := range projects {
-		if roots[workspaceRoot(p)] {
+		if _, affected := roots[workspaceRoot(p)]; affected {
 			impacted[p.Name] = true
 			files[filepath.Join(p.Path, "package.json")] = ""
 		}
@@ -61,11 +61,11 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 		}
 	}
 	plan.Members = map[string]string{}
-	for root := range roots {
-		if pattern := scanner.OutsidePattern(root); pattern != "" {
-			return newServiceError(ErrorCodeRefused, "the workspace in %s includes %q, which can be outside it; update it with its package manager", root, pattern)
+	for root, manager := range roots {
+		if pattern := scanner.UnreadablePattern(root, manager); pattern != "" {
+			return newServiceError(ErrorCodeRefused, "Monogrove can't tell which packages %q matches in the workspace in %s; update it with its package manager", pattern, root)
 		}
-		members, err := workspaces.Members(ctx, root)
+		members, err := workspaces.Members(ctx, root, manager)
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 			}
 		}
 	}
-	if err := checkDependencyGit(ctx, files); err != nil {
+	if err := checkDependencyGit(ctx, result.Scan.RootDir, files); err != nil {
 		return err
 	}
 	for file := range files {
@@ -164,12 +164,12 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 // another workspace, because it would change that one too.
 func checkOwner(ctx context.Context, workspaces *scanner.Workspaces, target UpdateTarget) error {
 	for _, dir := range []string{target.Path, target.Workspace} {
-		root, err := workspaces.RootOf(ctx, dir)
+		root, err := workspaces.RootOf(ctx, dir, packageManagerFromString(target.PackageManager))
 		if err != nil {
 			return err
 		}
 		if root != target.Workspace {
-			return newServiceError(ErrorCodeRefused, "%s is part of the workspace in %s; choose that as your projects folder, or update it with its package manager", dir, root)
+			return newServiceError(ErrorCodeRefused, "%s would update the workspace in %s, not the one in %s that was scanned; update it with its package manager", target.PackageManager, root, target.Workspace)
 		}
 	}
 	return nil
@@ -232,13 +232,13 @@ func dependencyHash(file string) (string, error) {
 
 // checkBaseline returns an error if anything these targets of a plan were reviewed
 // against has changed.
-func checkBaseline(ctx context.Context, plan *UpdatePlan, targets []UpdateTarget, checkGit bool) error {
+func checkBaseline(ctx context.Context, projectsFolder string, plan *UpdatePlan, targets []UpdateTarget, checkGit bool) error {
 	workspaces := scanner.NewWorkspaces()
 	for _, target := range targets {
 		if err := checkOwner(ctx, workspaces, target); err != nil {
 			return err
 		}
-		members, err := workspaces.Members(ctx, target.Workspace)
+		members, err := workspaces.Members(ctx, target.Workspace, packageManagerFromString(target.PackageManager))
 		if err != nil {
 			return err
 		}
@@ -256,13 +256,19 @@ func checkBaseline(ctx context.Context, plan *UpdatePlan, targets []UpdateTarget
 		}
 	}
 	if checkGit {
-		return checkDependencyGit(ctx, plan.Baseline)
+		return checkDependencyGit(ctx, projectsFolder, plan.Baseline)
 	}
 	return nil
 }
-func checkDependencyGit(ctx context.Context, files map[string]string) error {
+
+// checkDependencyGit refuses files with uncommitted changes, which an update would
+// mix with its own. Those above the projects folder are never updated.
+func checkDependencyGit(ctx context.Context, projectsFolder string, files map[string]string) error {
 	byDir := map[string][]string{}
 	for file := range files {
+		if !pathIsWithinRoot(projectsFolder, file) {
+			continue
+		}
 		dir := filepath.Dir(file)
 		byDir[dir] = append(byDir[dir], filepath.Base(file))
 	}

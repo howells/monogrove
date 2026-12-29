@@ -37,26 +37,62 @@ func TestWorkspacePatternsMatchWhatPackageManagersMatch(t *testing.T) {
 	}
 }
 
-func TestTheNearestWorkspaceOwnsAPackage(t *testing.T) {
+func TestEachPackageManagerFindsItsWorkspaceItsOwnWay(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeTestFiles(t, root, map[string]string{
 		"package.json":                     `{"workspaces":["packages/*","!packages/demo"]}`,
+		"pnpm-workspace.yaml":              "packages: [other/*]\n",
 		"packages/web/package.json":        `{}`,
 		"packages/demo/package.json":       `{}`,
 		"packages/own/package.json":        `{}`,
 		"packages/own/pnpm-workspace.yaml": "packages: [libs/*]\n",
 		"packages/own/libs/a/package.json": `{}`,
 	})
-	for dir, want := range map[string]string{
-		".": ".", "packages/web": ".", "packages/demo": "packages/demo", "packages/own": "packages/own", "packages/own/libs/a": "packages/own",
+	for _, tc := range []struct {
+		manager   PackageManager
+		dir, want string
+	}{
+		{NPM, ".", "."},
+		{NPM, "packages/web", "."},
+		{NPM, "packages/demo", "packages/demo"},
+		{NPM, "packages/own", "."},
+		{PNPM, "packages/web", "."},
+		{PNPM, "packages/demo", "."},
+		{PNPM, "packages/own", "packages/own"},
+		{PNPM, "packages/own/libs/a", "packages/own"},
 	} {
-		got, err := NewWorkspaces().RootOf(t.Context(), filepath.Join(root, dir))
-		if err != nil || got != filepath.Join(root, want) {
-			t.Errorf("%s belongs to %s, %v, want %s", dir, got, err, want)
+		got, err := NewWorkspaces().RootOf(t.Context(), filepath.Join(root, tc.dir), tc.manager)
+		if err != nil || got != filepath.Join(root, tc.want) {
+			t.Errorf("%s in %s works on %s, %v, want %s", tc.manager, tc.dir, got, err, tc.want)
 		}
+	}
+	members, err := NewWorkspaces().Members(t.Context(), root, PNPM)
+	if err != nil || len(members) != 0 {
+		t.Errorf("pnpm's members = %v, %v, want those in its own file", members, err)
+	}
+}
+
+func TestYarnResolutionsCanReplaceAPackage(t *testing.T) {
+	root := t.TempDir()
+	writeTestFiles(t, root, map[string]string{
+		"package.json": `{"dependencies":{"is-number":"^2.0.0"},"resolutions":{"is-number":"npm:is-odd@2.0.0"}}`,
+		"yarn.lock": `# yarn lockfile v1
+
+
+is-number@^2.0.0, "is-number@npm:is-odd@2.0.0":
+  version "2.0.0"
+  resolved "https://registry.yarnpkg.com/is-odd/-/is-odd-2.0.0.tgz#abc"
+`,
+	})
+	scan, err := New(root).Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dep := scan.Projects[0].Dependencies[0]; dep.Source == VersionSourceLockfile {
+		t.Errorf("is-number = %+v, but is-odd is installed", dep)
 	}
 }
 

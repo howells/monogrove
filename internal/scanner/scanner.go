@@ -490,6 +490,9 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := refusePartOfWorkspace(ctx, root); err != nil {
+		return nil, err
+	}
 	inputs := &inputHashes{read: s.fileReader(), sums: map[string]string{}}
 	state := &scanState{
 		root:     root,
@@ -526,7 +529,7 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 			return nil, err
 		}
 		projectDir := filepath.Dir(rootManifest)
-		patterns := findWorkspacePatterns(projectDir, state.readFile)
+		patterns := findWorkspacePatterns(projectDir, detectPackageManager(projectDir, state.readFile), state.readFile)
 		if len(patterns) == 0 {
 			standalone = append(standalone, rootManifest)
 			continue
@@ -568,7 +571,7 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 				if ctx.Err() != nil {
 					return
 				}
-				inputs.addProject(root, filepath.Dir(entry.path))
+				inputs.addProject(filepath.Dir(entry.path))
 				project, err := state.parseProject(ctx, entry)
 				if err != nil {
 					if ctx.Err() == nil {
@@ -944,10 +947,10 @@ func (s *scanState) prepareEntries(ctx context.Context, entries []manifestEntry)
 		projectDir := filepath.Dir(entry.path)
 		isMonorepoRoot := entry.monorepoRoot != "" && projectDir == entry.monorepoRoot
 
-		entry.pm = detectPackageManager(s.root, projectDir, s.readFile)
+		entry.pm = detectPackageManager(projectDir, s.readFile)
 		lockRoot := projectDir
 		if !isMonorepoRoot && entry.monorepoRoot != "" {
-			entry.pm = detectPackageManager(s.root, entry.monorepoRoot, s.readFile)
+			entry.pm = detectPackageManager(entry.monorepoRoot, s.readFile)
 			lockRoot = entry.monorepoRoot
 		}
 		key := lockfileKey{root: lockRoot, pm: entry.pm}
@@ -1155,10 +1158,10 @@ func buildProjectName(projectDir, monorepoRoot string) string {
 //  2. The lockfile. Bun has two: `bun.lock` (text, 1.2 and later) and
 //     `bun.lockb` (binary, before 1.2).
 //  3. Settings only one of them reads, for a project not installed yet. They can
-//     be in any folder from the project up to the scanned one.
+//     be in any folder above the project.
 //
 // Falls back to npm when nothing matches.
-func detectPackageManager(scanRoot, projectDir string, readFile func(string) ([]byte, error)) PackageManager {
+func detectPackageManager(projectDir string, readFile func(string) ([]byte, error)) PackageManager {
 	if pm, ok := packageManagerFromManifest(projectDir, readFile); ok {
 		return pm
 	}
@@ -1191,7 +1194,7 @@ func detectPackageManager(scanRoot, projectDir string, readFile func(string) ([]
 	if pm, ok := found(projectDir, lockfiles); ok {
 		return pm
 	}
-	for _, dir := range slices.Backward(FoldersDownTo(scanRoot, projectDir)) {
+	for _, dir := range slices.Backward(SettingsFolders(projectDir)) {
 		if pm, ok := found(dir, settings); ok {
 			return pm
 		}

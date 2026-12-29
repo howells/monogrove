@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -53,8 +54,8 @@ func (h *inputHashes) readFile(path string) ([]byte, error) {
 
 // addProject remembers the files that decide what a project installs and that
 // the scan itself had no need to read.
-func (h *inputHashes) addProject(root, dir string) {
-	for _, folder := range FoldersDownTo(root, dir) {
+func (h *inputHashes) addProject(dir string) {
+	for _, folder := range SettingsFolders(dir) {
 		names := SettingsFiles
 		if folder == dir {
 			names = DependencyFiles
@@ -71,17 +72,17 @@ func (h *inputHashes) addProject(root, dir string) {
 	}
 }
 
-// FoldersDownTo lists root, the folders between it and dir, and dir. It is only
-// dir when that isn't inside root.
-func FoldersDownTo(root, dir string) []string {
+// SettingsFolders lists the folders whose settings can apply to a project, from
+// the top down to its own. The home folder isn't one: what it has are the user's
+// own settings, for every project.
+func SettingsFolders(dir string) []string {
+	home, _ := os.UserHomeDir() // none to leave out if it isn't known
 	folders := []string{dir}
-	below, err := filepath.Rel(root, dir)
-	if root == "" || err != nil || !filepath.IsLocal(below) {
-		return folders
-	}
-	for folder := dir; folder != filepath.Clean(root); {
+	for folder := dir; folder != filepath.Dir(folder); {
 		folder = filepath.Dir(folder)
-		folders = append(folders, folder)
+		if folder != home {
+			folders = append(folders, folder)
+		}
 	}
 	slices.Reverse(folders)
 	return folders

@@ -247,12 +247,17 @@ func parseYarnLockfile(root string, contents []byte, readFile func(string) ([]by
 			yarn.manifests[dir] = entry
 			continue
 		}
-		requestedName, wanted := splitPackageSpec(requested[0])
-		name := requestedName
+		name, wanted := splitPackageSpec(requested[0])
 		if modern {
 			name, _ = splitPackageSpec(entry.Resolution)
-		} else if alias, _, ok := parseNpmAlias(wanted); ok {
-			name = alias
+		} else {
+			// With "resolutions", a plain request can share an alias's entry.
+			for _, request := range requested {
+				_, spec := splitPackageSpec(request)
+				if alias, _, ok := parseNpmAlias(spec); ok {
+					name = alias
+				}
+			}
 		}
 		if name == "" || entry.Version == "" {
 			return nil, fmt.Errorf("yarn.lock entry %q has no version", requests)
@@ -345,7 +350,7 @@ func (y yarnLock) resolve(from, name, wanted string) string {
 // and what each one asks for.
 func (y yarnLock) readManifests(root string, readFile func(string) ([]byte, error)) error {
 	manifests := []string{filepath.Join(root, "package.json")}
-	if patterns := findWorkspacePatterns(root, readFile); len(patterns) > 0 {
+	if patterns := findWorkspacePatterns(root, Yarn, readFile); len(patterns) > 0 {
 		canonicalRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			return err

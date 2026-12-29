@@ -56,7 +56,7 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 	}
 	defer release()
 	if ctx.Err() == nil {
-		if err := checkBaseline(ctx, plan, plan.Projects, true); err != nil {
+		if err := checkBaseline(ctx, root, plan, plan.Projects, true); err != nil {
 			return nil, err
 		}
 	}
@@ -108,7 +108,7 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		// Edit pnpm-workspace.yaml, then install at the workspace root. `pnpm add`
 		// would replace the catalog reference with a version.
 		validate := func() error {
-			if err := checkBaseline(ctx, plan, []UpdateTarget{*target}, false); err != nil {
+			if err := checkBaseline(ctx, root, plan, []UpdateTarget{*target}, false); err != nil {
 				return err
 			}
 			return validateCatalogTarget(root, target.Path, target.CatalogFile)
@@ -133,7 +133,7 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		return false
 	}
 	result := updater.RunUpdate(ctx, target.Path, command, func() error {
-		if err := checkBaseline(ctx, plan, []UpdateTarget{*target}, false); err != nil {
+		if err := checkBaseline(ctx, root, plan, []UpdateTarget{*target}, false); err != nil {
 			return err
 		}
 		return validateManifestTarget(root, target.Path)

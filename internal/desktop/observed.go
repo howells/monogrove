@@ -3,7 +3,9 @@ package desktop
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,14 +33,18 @@ func (t UpdateTarget) versionBefore(project string) string {
 }
 
 // recordChanges lists the files an update changed. What a package manager is
-// expected to change in its own workspace becomes what the next update expects to
-// find. Changes to settings, or in any other workspace, were not reviewed, so
-// they stay unexpected and stop the updates they affect.
+// expected to change becomes what the next update expects to find: the lockfile, the
+// target's own package.json and, for a lockfile refresh, that of any package with
+// the dependency. Changes to settings, other packages or other workspaces were not
+// reviewed, so they stay unexpected and stop what they affect.
 func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces []string) {
 	for file, before := range baseline {
 		if after, err := dependencyHash(file); err == nil && after != before {
 			target.ChangedFiles = append(target.ChangedFiles, file)
-			if workspaceOf(file, workspaces) == target.Workspace && slices.Contains(managedFiles, filepath.Base(file)) {
+			expected := slices.Contains(managedFiles, filepath.Base(file)) &&
+				(filepath.Base(file) != "package.json" || filepath.Dir(file) == target.Path ||
+					target.LockRefresh && declares(file, target.Package))
+			if expected && workspaceOf(file, workspaces) == target.Workspace {
 				baseline[file] = after
 			}
 		}
@@ -48,6 +54,28 @@ func recordChanges(target *UpdateTarget, baseline map[string]string, workspaces 
 	if len(target.ChangedFiles) > 0 {
 		target.MutationApplied = true
 	}
+}
+
+// declares reports whether a package.json lists a package as a dependency.
+func declares(file, name string) bool {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	var manifest struct {
+		Dependencies         map[string]string `json:"dependencies"`
+		DevDependencies      map[string]string `json:"devDependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
+	}
+	if json.Unmarshal(data, &manifest) != nil {
+		return false
+	}
+	for _, dependencies := range []map[string]string{manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies} {
+		if _, ok := dependencies[name]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // managedFiles are the ones a package manager rewrites when it updates a package.
