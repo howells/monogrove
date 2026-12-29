@@ -80,6 +80,18 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			}
 			continue
 		}
+		// Package managers follow links to folders. Below "**" those can go round in
+		// circles, so one that leads elsewhere is only noted.
+		options := []doublestar.GlobOption{doublestar.WithNoHidden()}
+		if strings.Contains(pattern, "**") {
+			options = append(options, doublestar.WithNoFollow())
+			base, _ := doublestar.SplitPattern(path.Clean(pattern))
+			link, err := linkElsewhere(ctx, filepath.Join(monorepoRoot, base))
+			if err != nil {
+				return nil, nil, "", err
+			}
+			unlisted = cmp.Or(unlisted, link)
+		}
 		err := doublestar.GlobWalk(os.DirFS(monorepoRoot), path.Clean(pattern), func(folder string, entry fs.DirEntry) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -95,7 +107,7 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			}
 			included[folder] = true
 			return nil
-		}, doublestar.WithNoHidden(), doublestar.WithNoFollow())
+		}, options...)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -116,6 +128,34 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 		}
 	}
 	return members, excluded, unlisted, nil
+}
+
+// linkElsewhere returns the first folder in base, however deep, that is a link to
+// one outside it.
+func linkElsewhere(ctx context.Context, base string) (string, error) {
+	found := ""
+	err := filepath.WalkDir(base, func(file string, entry fs.DirEntry, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return nil // nothing can be listed there
+		case entry.IsDir() && file != base && (entry.Name() == "node_modules" || strings.HasPrefix(entry.Name(), ".")):
+			return filepath.SkipDir
+		case entry.Type()&fs.ModeSymlink == 0 || entry.Name() == "node_modules" || strings.HasPrefix(entry.Name(), "."):
+			return nil
+		}
+		target, err := filepath.EvalSymlinks(file)
+		if err != nil || pathWithinRoot(base, target) {
+			return nil
+		}
+		if info, err := os.Stat(target); err == nil && info.IsDir() {
+			found = file
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 // readablePattern reports whether Monogrove can match a pattern the way package

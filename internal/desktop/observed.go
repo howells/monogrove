@@ -65,22 +65,31 @@ func recordChanges(target *UpdateTarget, manifest []byte, baseline map[string]st
 	}
 }
 
-// onlyUpdates reports whether the one difference between two versions of a
-// package.json is that the target's package has its new version.
+// onlyUpdates reports whether two versions of a package.json differ in nothing but
+// the range of the target's package, and the new one starts at a version that was
+// asked for. npm and pnpm write their own range for the version they chose.
 func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 	var was, is map[string]any
 	if json.Unmarshal(before, &was) != nil || json.Unmarshal(after, &is) != nil {
 		return false
 	}
-	updated := false
+	had, has := false, false
 	for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
 		old, _ := was[section].(map[string]any)
 		current, _ := is[section].(map[string]any)
-		if wanted, ok := current[target.Package].(string); ok && wanted != old[target.Package] {
-			if !strings.Contains(wanted, target.NewVersion) {
+		if _, ok := old[target.Package]; ok {
+			had = true
+		}
+		if wanted, ok := current[target.Package].(string); ok {
+			has = true
+			_, version, alias := strings.Cut(strings.TrimPrefix(wanted, "npm:@"), "@")
+			if !alias {
+				version = wanted
+			}
+			if wanted != old[target.Package] && version != target.NewVersion &&
+				!isRequested(inclusiveOperator.ReplaceAllString(version, ""), target.NewVersion) {
 				return false
 			}
-			updated = true
 		}
 		delete(old, target.Package)
 		delete(current, target.Package)
@@ -92,7 +101,7 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 			delete(is, section)
 		}
 	}
-	return updated && reflect.DeepEqual(was, is)
+	return had == has && reflect.DeepEqual(was, is)
 }
 
 // managedFiles are the ones a package manager rewrites when it updates a package.

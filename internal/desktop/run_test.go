@@ -370,8 +370,6 @@ func TestAPackageItsManagerCountsElsewhereIsNotUpdated(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"a choice in the pattern above":  {"package.json": `{"workspaces":["packages/@(ui|web)"]}`},
 		"numbers in the pattern above":   {"package.json": `{"workspaces":["packages/web-{1..3}"]}`},
-		"only pnpm's file lists it":      {"package.json": `{"packageManager":"npm@11.0.0"}`, "pnpm-workspace.yaml": "packages: ['packages/*']\n"},
-		"only Lerna's file lists it":     {"package.json": `{"packageManager":"npm@11.0.0"}`, "lerna.json": `{"packages":["packages/*"]}`},
 		"pnpm leaves out what npm lists": {"package.json": `{"packageManager":"pnpm@9.0.0","workspaces":["packages/*"]}`, "pnpm-workspace.yaml": "packages: ['apps/*']\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -398,6 +396,8 @@ func TestAPackageThatCouldBeASiblingIsNotLookedUp(t *testing.T) {
 		"no manifest at the root":  {"mono/pnpm-workspace.yaml": "packages: ['apps/*','deep/down/packages/*']\n", "mono/deep/down/packages/ui/package.json": sibling},
 		"a hidden folder":          {"mono/package.json": `{"workspaces":["apps/*",".config/ui"]}`, "mono/.config/ui/package.json": sibling},
 		"a link to elsewhere":      {"mono/package.json": `{"workspaces":["apps/*","packages/*"]}`, "mono/packages/ui": "linked"},
+		"a link on the way":        {"mono/package.json": `{"workspaces":["apps/*","packages/*/*"]}`, "mono/components/shared/ui/package.json": sibling, "mono/packages/sub": "../components/shared"},
+		"a link below a pattern":   {"mono/package.json": `{"workspaces":["apps/*","packages/**"]}`, "mono/components/shared/ui/package.json": sibling, "mono/packages/sub": "../components/shared"},
 		"a workspace in a package": {"mono/package.json": `{"workspaces":["apps/*"]}`, "mono/apps/web/pnpm-workspace.yaml": "packages: ['packages/*']\n", "mono/apps/web/packages/ui/package.json": sibling},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -412,6 +412,12 @@ func TestAPackageThatCouldBeASiblingIsNotLookedUp(t *testing.T) {
 					}
 					continue
 				}
+				if strings.HasPrefix(contents, "../") {
+					if err := errors.Join(os.MkdirAll(filepath.Dir(f.path(file)), 0o700), os.Symlink(contents, f.path(file))); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
 				f.write(f.path(file), contents)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { t.Errorf("asked %s", r.URL) }))
@@ -419,6 +425,30 @@ func TestAPackageThatCouldBeASiblingIsNotLookedUp(t *testing.T) {
 			f.service.reg = registry.New(registry.WithoutCache(), registry.WithBaseURL(server.URL))
 			f.service.adv = advisory.New(advisory.WithoutCache(), advisory.WithBaseURL(server.URL))
 			f.scan()
+		})
+	}
+}
+
+// npm doesn't go by these lists, so the package has its own lockfile and settings.
+func TestAPackageOnlyAnotherToolListsIsOnItsOwn(t *testing.T) {
+	for file, contents := range map[string]string{"pnpm-workspace.yaml": "packages: ['examples/*']\n", "lerna.json": `{"packages":["examples/*"]}`} {
+		t.Run(file, func(t *testing.T) {
+			f := newFakeUpdate(t, "npm", "", "mono/examples/demo")
+			f.write(f.path("mono", "package.json"), `{"packageManager":"npm@11.0.0","workspaces":["packages/*"]}`)
+			f.write(f.path("mono", "package-lock.json"), `{"lockfileVersion":3,"packages":{"":{}}}`)
+			f.write(f.path("mono", "packages", "ui", "package.json"), `{}`)
+			f.write(f.path("mono", file), contents)
+			f.write(f.path("mono", "examples", "demo", "package-lock.json"), `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.0","resolved":"https://npm.private.invalid/lib/-/lib-1.0.0.tgz"}}}`)
+			f.write(f.path("mono", "examples", "demo", ".npmrc"), "registry=https://npm.private.invalid/\n")
+			f.scan()
+			if reason := f.service.reg.AdvisoryLookupSkipReason("lib"); !errors.Is(reason, registry.ErrAdvisoryCustomRegistry) {
+				t.Errorf("skip reason = %v, but lib is from a private registry", reason)
+			}
+			for _, project := range f.service.last.Scan.Projects {
+				if strings.HasSuffix(project.Path, "demo") && project.MonorepoRoot != "" {
+					t.Errorf("demo counts as part of %s", project.MonorepoRoot)
+				}
+			}
 		})
 	}
 }
@@ -536,20 +566,28 @@ func TestSettingsAboveTheProjectsFolderAreReviewedToo(t *testing.T) {
 }
 
 func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
-	target := UpdateTarget{Package: "lib", NewVersion: "2.0.0"}
 	const before = `{"name":"web","dependencies":{"lib":"^1.0.0","other":"1.0.0"}}`
-	for after, want := range map[string]bool{
-		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`:                     true,
-		`{"name":"web","dependencies":{"other":"1.0.0"},"devDependencies":{"lib":"2.0.0"}}`:  true,
-		`{"name":"web","dependencies":{"lib":"1.0.0","other":"1.0.0"}}`:                      false,
-		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.1.0"}}`:                     false,
-		`{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0","extra":"1.0.0"}}`:     false,
-		`{"name":"web","dependencies":{"other":"1.0.0"}}`:                                    false,
-		`{"name":"web","scripts":{"x":"y"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`: false,
-		`{`: false,
+	for _, tc := range []struct {
+		version, after string
+		want           bool
+	}{
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, true},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"npm:@acme/lib@^2.0.0","other":"1.0.0"}}`, true},
+		{"2.0.0", `{"name":"web","dependencies":{"other":"1.0.0"},"devDependencies":{"lib":"2.0.0"}}`, true},
+		{"^1.0.0", `{"name":"web","dependencies":{"lib":"^1.0.1","other":"1.0.0"}}`, true},
+		{"1.x", `{"name":"web","dependencies":{"lib":"~1.4.0","other":"1.0.0"}}`, true},
+		{"*", before, true},
+		{"^1.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"^12.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"1.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.1.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0","extra":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","scripts":{"x":"y"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{`, false},
 	} {
-		if got := onlyUpdates(target, []byte(before), []byte(after)); got != want {
-			t.Errorf("onlyUpdates(%s) = %v", after, got)
+		if got := onlyUpdates(UpdateTarget{Package: "lib", NewVersion: tc.version}, []byte(before), []byte(tc.after)); got != tc.want {
+			t.Errorf("onlyUpdates to %s with %s = %v", tc.version, tc.after, got)
 		}
 	}
 }

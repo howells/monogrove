@@ -475,9 +475,9 @@ func (s *Scanner) Scan() (*ScanResult, error) {
 // ScanContext finds every project with a package.json under the root and parses
 // them with a bounded pool of workers. It stops when ctx is cancelled.
 //
-// Monorepos declared by npm or Yarn workspaces, pnpm-workspace.yaml or
-// lerna.json are expanded so that each workspace package becomes its own
-// Project, because each has its own dependencies to update.
+// Monorepos are expanded so that each workspace package becomes its own Project,
+// because each has its own dependencies to update. So are the packages listed for
+// a tool that the project's package manager doesn't go by, but those stand alone.
 func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 	start := time.Now()
 	if ctx == nil {
@@ -539,21 +539,24 @@ func (s *Scanner) ScanContext(ctx context.Context) (*ScanResult, error) {
 		}
 		visited[projectDir] = true
 		manifest := filepath.Join(projectDir, "package.json")
-		lists := readWorkspacePatterns(projectDir, state.readFile).all()
-		if len(lists) == 0 {
+		declared := readWorkspacePatterns(projectDir, state.readFile)
+		own := declared.of(detectPackageManager(projectDir, state.readFile))
+		if len(own) > 0 {
+			// Monorepo: the root itself usually has dev tools.
+			addManifest(manifest, projectDir)
+		} else {
 			standalone = append(standalone, manifest)
-			continue
 		}
-		// Monorepo: add the root itself (it usually has dev tools), then
-		// expand workspace patterns and add each workspace package.json.
-		addManifest(manifest, projectDir)
-		for _, patterns := range lists {
+		for _, patterns := range declared.all() {
 			members, excluded, unlisted, err := expandWorkspace(ctx, root, projectDir, patterns)
 			if err != nil {
 				return nil, err
 			}
 			for _, member := range members {
-				addManifest(member, projectDir)
+				// One that only another tool lists has its own lockfile and settings.
+				if slices.Equal(patterns, own) {
+					addManifest(member, projectDir)
+				}
 				folders = append(folders, filepath.Dir(member)) // it can be a workspace too
 			}
 			standalone = append(standalone, excluded...)

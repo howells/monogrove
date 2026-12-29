@@ -130,13 +130,17 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 		return result.Started
 	}
 
-	command, err := targetCommand(*target)
+	command, err := targetCommand(ctx, *target)
 	if err != nil {
 		target.Error = err.Error()
 		return false
 	}
 	result := updater.RunUpdate(ctx, target.Path, command, func() error {
 		if err := checkBaseline(ctx, root, plan, []UpdateTarget{*target}, false); err != nil {
+			return err
+		}
+		if target.LockRefresh { // a workspace's root needs no package.json
+			_, err := validateDirectoryWithinRoot(root, target.Path, "workspace")
 			return err
 		}
 		return validateManifestTarget(root, target.Path)
@@ -147,11 +151,11 @@ func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *Updat
 
 // targetCommand rebuilds a target's command from its parts, and refuses to
 // return anything but the command that was reviewed.
-func targetCommand(target UpdateTarget) (updater.Command, error) {
+func targetCommand(ctx context.Context, target UpdateTarget) (updater.Command, error) {
 	var command updater.Command
 	var err error
 	if target.LockRefresh {
-		command, err = refreshCommand(target.PackageManager, target.Package)
+		command, err = refreshCommand(ctx, target.PackageManager, target.Package, target.Path)
 	} else {
 		command, err = updater.BuildUpdateCommand(packageManagerFromString(target.PackageManager), dependencyKindFromString(target.Kind),
 			target.Package, target.RegistryName, target.NewVersion)

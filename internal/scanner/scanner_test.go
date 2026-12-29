@@ -612,7 +612,8 @@ func TestScanExpandsObjectFormWorkspaces(t *testing.T) {
 	}
 }
 
-func TestScanExpandsLernaWorkspaces(t *testing.T) {
+// npm doesn't read lerna.json, so each package has its own lockfile.
+func TestScanFindsPackagesOnlyLernaLists(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
@@ -637,7 +638,7 @@ func TestScanExpandsLernaWorkspaces(t *testing.T) {
 	names := projectNames(result.Projects)
 	wantNames := []string{
 		"lerna-workspaces",
-		"lerna-workspaces/packages/ui",
+		"ui",
 	}
 	if !sliceEqualUnordered(names, wantNames) {
 		t.Fatalf("project names = %v, want %v", names, wantNames)

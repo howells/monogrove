@@ -15,7 +15,9 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-func refreshCommand(pm, name string) (updater.Command, error) {
+// refreshCommand updates a package in the lockfile at root, within the ranges that
+// ask for it.
+func refreshCommand(ctx context.Context, pm, name, root string) (updater.Command, error) {
 	if err := updater.ValidatePackageName(name); err != nil {
 		return updater.Command{}, err
 	}
@@ -23,7 +25,16 @@ func refreshCommand(pm, name string) (updater.Command, error) {
 	case "npm":
 		return updater.Command{Name: "npm", Args: []string{"update", name}}, nil
 	case "pnpm":
-		return updater.Command{Name: "pnpm", Args: []string{"--recursive", "update", name, "--depth", "100", "--no-save"}}, nil
+		args := []string{"update", name, "--depth", "100", "--no-save"}
+		members, err := scanner.NewWorkspaces().Members(ctx, root, scanner.PNPM)
+		if err != nil {
+			return updater.Command{}, refuseUnreadable(err)
+		}
+		if len(members) > 0 {
+			// Outside a workspace, this would update every project in the folders below.
+			args = append([]string{"--recursive"}, args...)
+		}
+		return updater.Command{Name: "pnpm", Args: args}, nil
 	}
 	return updater.Command{}, errors.New("transitive packages can only be updated with npm or pnpm")
 }
@@ -97,7 +108,7 @@ func (s *Service) transitiveSecurityTargets(ctx context.Context, result *groveap
 			pm := map[string]string{"package-lock.json": "npm", "pnpm-lock.yaml": "pnpm"}[filepath.Base(node.Lockfile)]
 			// A refresh may touch every consumer of this lockfile. The shared impact
 			// is attached to the reviewed plan before it can be confirmed.
-			cmd, err := refreshCommand(pm, name)
+			cmd, err := refreshCommand(ctx, pm, name, root)
 			if err != nil {
 				return nil, fmt.Errorf("investigate %s in %s: %w", name, node.Project, err)
 			}
