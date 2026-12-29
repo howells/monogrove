@@ -80,34 +80,30 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			}
 			continue
 		}
-		// Package managers follow links to folders. Below "**" those can go round in
-		// circles, so one that leads elsewhere is only noted.
-		options := []doublestar.GlobOption{doublestar.WithNoHidden()}
-		if strings.Contains(pattern, "**") {
-			options = append(options, doublestar.WithNoFollow())
-			base, _ := doublestar.SplitPattern(path.Clean(pattern))
-			link, err := linkElsewhere(ctx, filepath.Join(monorepoRoot, base))
-			if err != nil {
-				return nil, nil, "", err
-			}
-			unlisted = cmp.Or(unlisted, link)
-		}
-		err := doublestar.GlobWalk(os.DirFS(monorepoRoot), path.Clean(pattern), func(folder string, entry fs.DirEntry) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if entry.Name() == "node_modules" && entry.IsDir() {
-				return doublestar.SkipDir
-			}
-			if slices.Contains(strings.Split(folder, "/"), "node_modules") {
-				return nil
-			}
+		include := func(folder string) {
 			if _, known := included[folder]; !known {
 				folders = append(folders, folder)
 			}
 			included[folder] = true
-			return nil
-		}, options...)
+		}
+		pattern = path.Clean(pattern)
+		// Package managers follow links to folders. Below "**" those can go round in
+		// circles, which doublestar doesn't look out for.
+		if strings.Contains(pattern, "**") {
+			base, _ := doublestar.SplitPattern(pattern)
+			err = walkFolders(ctx, monorepoRoot, base, nil, func(folder string) {
+				if doublestar.MatchUnvalidated(pattern, folder) {
+					include(folder)
+				}
+			})
+		} else {
+			err = doublestar.GlobWalk(os.DirFS(monorepoRoot), pattern, func(folder string, _ fs.DirEntry) error {
+				if !slices.Contains(strings.Split(folder, "/"), "node_modules") {
+					include(folder)
+				}
+				return ctx.Err()
+			}, doublestar.WithNoHidden())
+		}
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -130,32 +126,32 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 	return members, excluded, unlisted, nil
 }
 
-// linkElsewhere returns the first folder in base, however deep, that is a link to
-// one outside it.
-func linkElsewhere(ctx context.Context, base string) (string, error) {
-	found := ""
-	err := filepath.WalkDir(base, func(file string, entry fs.DirEntry, err error) error {
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil:
-			return nil // nothing can be listed there
-		case entry.IsDir() && file != base && (entry.Name() == "node_modules" || strings.HasPrefix(entry.Name(), ".")):
-			return filepath.SkipDir
-		case entry.Type()&fs.ModeSymlink == 0 || entry.Name() == "node_modules" || strings.HasPrefix(entry.Name(), "."):
-			return nil
-		}
-		target, err := filepath.EvalSymlinks(file)
-		if err != nil || pathWithinRoot(base, target) {
-			return nil
-		}
-		if info, err := os.Stat(target); err == nil && info.IsDir() {
-			found = file
-			return filepath.SkipAll
-		}
+// walkFolders calls visit with folder and every one below it, relative to root. It
+// follows links, except to a folder it is already in, and leaves out node_modules
+// and hidden folders. above are the real paths of the folders it came through.
+func walkFolders(ctx context.Context, root, folder string, above []string, visit func(string)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, folder))
+	if err != nil || slices.Contains(above, resolved) {
 		return nil
-	})
-	return found, err
+	}
+	entries, err := os.ReadDir(resolved)
+	if err != nil {
+		return nil // a file, or a folder that can't be read
+	}
+	visit(folder)
+	above = append(slices.Clip(above), resolved)
+	for _, entry := range entries {
+		isFolder := entry.IsDir() || entry.Type()&fs.ModeSymlink != 0
+		if isFolder && entry.Name() != "node_modules" && !strings.HasPrefix(entry.Name(), ".") {
+			if err := walkFolders(ctx, root, path.Join(folder, entry.Name()), above, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // readablePattern reports whether Monogrove can match a pattern the way package

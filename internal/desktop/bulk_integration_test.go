@@ -60,7 +60,7 @@ func startRegistry(t *testing.T) string {
 // command must not take that for someone else's edit.
 func TestBulkUpdatesThroughRealPackageManagers(t *testing.T) {
 	for _, manager := range []string{"npm", "pnpm", "bun"} {
-		for _, wanted := range []string{"^1.0.0", "~1.0.0", "1.x", "*"} {
+		for _, wanted := range []string{"^1.0.0", "~1.0.0", "1.x", "*", "<2", ">=1", "~1.x", "latest"} {
 			for _, strategy := range []UpdateStrategy{StrategyCurrentRange, StrategyLatest} {
 				t.Run(fmt.Sprintf("%s/%s/%s", manager, wanted, strategy), func(t *testing.T) {
 					t.Parallel()
@@ -90,18 +90,18 @@ func TestBulkUpdatesThroughRealPackageManagers(t *testing.T) {
 					write(`{"name":"app","dependencies":{"one":"1.0.0","two":"1.0.0"}}`)
 					install()
 					write(fmt.Sprintf(`{"name":"app","dependencies":{"one":%q,"two":%q}}`, wanted, wanted))
-					if manager == "bun" { // Installing again would take 1.0.1 for the wider range.
-						lockfile := filepath.Join(root, "app", "bun.lock")
+					if manager == "npm" {
+						install()
+					} else { // Installing again could take a newer version for the wider range.
+						lockfile := filepath.Join(root, "app", map[string]string{"pnpm": "pnpm-lock.yaml", "bun": "bun.lock"}[manager])
 						lock, err := os.ReadFile(lockfile)
 						if err != nil {
 							t.Fatal(err)
 						}
-						lock = []byte(strings.NewReplacer(`"one": "1.0.0"`, fmt.Sprintf(`"one": %q`, wanted), `"two": "1.0.0"`, fmt.Sprintf(`"two": %q`, wanted)).Replace(string(lock)))
+						lock = []byte(strings.NewReplacer("specifier: 1.0.0", fmt.Sprintf("specifier: %q", wanted), `"one": "1.0.0"`, fmt.Sprintf(`"one": %q`, wanted), `"two": "1.0.0"`, fmt.Sprintf(`"two": %q`, wanted)).Replace(string(lock)))
 						if err := os.WriteFile(lockfile, lock, 0o600); err != nil {
 							t.Fatal(err)
 						}
-					} else {
-						install()
 					}
 					s := NewService(root)
 					s.reg = registry.New(registry.WithBaseURL(address), registry.WithoutCache(), registry.WithNPMConfigFromRoot(root))

@@ -16,6 +16,7 @@ import (
 	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/cache"
 	"github.com/howells/monogrove/internal/scanner"
+	"golang.org/x/mod/semver"
 )
 
 type ObservedDependency struct {
@@ -82,9 +83,9 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 		}
 		if wanted, ok := current[target.Package].(string); ok {
 			has = true
-			_, version, alias := strings.Cut(strings.TrimPrefix(wanted, "npm:@"), "@")
-			if !alias {
-				version = wanted
+			version := wanted
+			if real := cmp.Or(target.RegistryName, target.Package); real != target.Package {
+				version = strings.TrimPrefix(wanted, "npm:"+real+"@")
 			}
 			if wanted != old[target.Package] && version != target.NewVersion &&
 				!isRequested(inclusiveOperator.ReplaceAllString(version, ""), target.NewVersion) {
@@ -141,9 +142,12 @@ func usesByVersion(nodes []scanner.ResolvedNode, name string, projects []string)
 }
 
 // isRequested reports whether an installed version is what a target asked for: an
-// exact version, or a range. Ranges don't match prereleases, except the one a
-// range starts with.
+// exact version, a range, or a tag such as latest, which can be any version. Ranges
+// don't match prereleases, except the one a range starts with.
 func isRequested(version, wanted string) bool {
+	if isTag(wanted) {
+		return semver.IsValid("v" + version)
+	}
 	return version == inclusiveOperator.ReplaceAllString(wanted, "") || satisfiesRange(version, wanted)
 }
 

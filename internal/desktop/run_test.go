@@ -397,6 +397,7 @@ func TestAPackageThatCouldBeASiblingIsNotLookedUp(t *testing.T) {
 		"a hidden folder":          {"mono/package.json": `{"workspaces":["apps/*",".config/ui"]}`, "mono/.config/ui/package.json": sibling},
 		"a link to elsewhere":      {"mono/package.json": `{"workspaces":["apps/*","packages/*"]}`, "mono/packages/ui": "linked"},
 		"a link on the way":        {"mono/package.json": `{"workspaces":["apps/*","packages/*/*"]}`, "mono/components/shared/ui/package.json": sibling, "mono/packages/sub": "../components/shared"},
+		"a link in the same place": {"mono/package.json": `{"workspaces":["apps/*","packages/**/src/*"]}`, "mono/packages/shared/ui/package.json": sibling, "mono/packages/box/src": "../shared", "mono/packages/box/loop": "../box"},
 		"a link below a pattern":   {"mono/package.json": `{"workspaces":["apps/*","packages/**"]}`, "mono/components/shared/ui/package.json": sibling, "mono/packages/sub": "../components/shared"},
 		"a workspace in a package": {"mono/package.json": `{"workspaces":["apps/*"]}`, "mono/apps/web/pnpm-workspace.yaml": "packages: ['packages/*']\n", "mono/apps/web/packages/ui/package.json": sibling},
 	} {
@@ -572,11 +573,15 @@ func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
 		want           bool
 	}{
 		{"2.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, true},
-		{"2.0.0", `{"name":"web","dependencies":{"lib":"npm:@acme/lib@^2.0.0","other":"1.0.0"}}`, true},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"npm:@acme/lib@^2.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","dependencies":{"other":"1.0.0"},"devDependencies":{"lib":"2.0.0"}}`, true},
 		{"^1.0.0", `{"name":"web","dependencies":{"lib":"^1.0.1","other":"1.0.0"}}`, true},
 		{"1.x", `{"name":"web","dependencies":{"lib":"~1.4.0","other":"1.0.0"}}`, true},
 		{"*", before, true},
+		{"<2", `{"name":"web","dependencies":{"lib":"^1.4.0","other":"1.0.0"}}`, true},
+		{"latest", `{"name":"web","dependencies":{"lib":"^7.0.0","other":"1.0.0"}}`, true},
+		{"latest", `{"name":"web","dependencies":{"lib":"npm:elsewhere@^7.0.0","other":"1.0.0"}}`, false},
+		{"v1.2", `{"name":"web","dependencies":{"lib":"^7.0.0","other":"1.0.0"}}`, false},
 		{"^1.0.0", `{"name":"web","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","dependencies":{"lib":"^12.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","dependencies":{"lib":"1.0.0","other":"1.0.0"}}`, false},
@@ -588,6 +593,44 @@ func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
 	} {
 		if got := onlyUpdates(UpdateTarget{Package: "lib", NewVersion: tc.version}, []byte(before), []byte(tc.after)); got != tc.want {
 			t.Errorf("onlyUpdates to %s with %s = %v", tc.version, tc.after, got)
+		}
+	}
+}
+
+func TestAnAliasKeepsThePackageItStandsFor(t *testing.T) {
+	target := UpdateTarget{Package: "lib", RegistryName: "@acme/lib", NewVersion: "^1.0.0"}
+	for wanted, want := range map[string]bool{"npm:@acme/lib@^1.0.1": true, "npm:other@^1.0.1": false, "npm:@acme/lib@^2.0.0": false} {
+		after := `{"dependencies":{"lib":"` + wanted + `"}}`
+		if got := onlyUpdates(target, []byte(`{"dependencies":{"lib":"npm:@acme/lib@^1.0.0"}}`), []byte(after)); got != want {
+			t.Errorf("onlyUpdates with %s = %v", wanted, got)
+		}
+	}
+}
+
+// Checked against npm's own semver.
+func TestRangesAllowWhatNpmAllows(t *testing.T) {
+	for wanted, versions := range map[string][2]string{ // one allowed, one not
+		"<2":              {"1.9.9", "2.0.0"},
+		"<=1":             {"1.9.9", "2.0.0"},
+		">1":              {"2.0.0", "1.9.9"},
+		">=1.2":           {"1.2.0", "1.1.0"},
+		"^1.x":            {"1.9.9", "2.0.0"},
+		"~1.x":            {"1.9.9", "2.0.0"},
+		"^0.1.0":          {"0.1.5", "0.2.0"},
+		"^0.0.1":          {"0.0.1", "0.0.2"},
+		"1 - 2":           {"2.1.0", "3.0.0"},
+		"1.x || >=2.1":    {"2.1.0", "2.0.1"},
+		">= 1.0.0 <1.2.0": {"1.1.0", "1.2.0"},
+		"v1.2.3":          {"1.2.3", "1.2.4"},
+		"":                {"1.0.0", "1.0.0-beta"},
+	} {
+		if !satisfiesRange(versions[0], wanted) || satisfiesRange(versions[1], wanted) {
+			t.Errorf("%q: %s is %v, %s is %v", wanted, versions[0], satisfiesRange(versions[0], wanted), versions[1], satisfiesRange(versions[1], wanted))
+		}
+	}
+	for _, wanted := range []string{"latest", "workspace:*", ">=1.0.0,<2.0.0", "https://example.com/a.tgz"} {
+		if satisfiesRange("1.0.0", wanted) {
+			t.Errorf("%q isn't a range", wanted)
 		}
 	}
 }
