@@ -1,8 +1,10 @@
 package scanner
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +125,50 @@ snapshots:
 	}
 	if view := scan.Projects[0].Dependencies[1]; view.Current != "19.0.2" || view.Source != VersionSourceLockfile {
 		t.Errorf("view = %+v", view)
+	}
+}
+
+func TestExpandWorkspaceMatchesWhatPackageManagersDo(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{"packages/ui", "packages/.docs", "packages/_old", "packages/{draft}", "packages/draft", "packages/}", "node_modules/ui"} {
+		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, folder, "package.json"), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("..", filepath.Join(root, "packages", "ui", "up")); err != nil {
+		t.Fatal(err)
+	}
+	for pattern, want := range map[string]string{
+		"packages/*":                     "_old draft ui {draft} }",
+		"packages/[^_]*":                 ".docs draft ui {draft} }",
+		"packages/[.]*":                  ".docs",
+		"packages/{draft}":               "{draft}",
+		"packages/{draft,UI}":            "draft ui",
+		"packages/[}]":                   "}",
+		"{packages/ui,/packages/draft,}": "draft ui",
+		"packages/{{ui,x},.docs}":        ".docs ui",
+		"**/ui":                          "ui",
+		"packages/**/up/draft":           "draft",
+		"**/node_modules/*":              "",
+	} {
+		members, _, unlisted, err := expandWorkspace(t.Context(), root, root, []string{pattern})
+		if err != nil || unlisted != "" {
+			t.Errorf("%s: %q %v", pattern, unlisted, err)
+		}
+		var got []string
+		for _, member := range members {
+			name, _ := filepath.Rel(filepath.Join(root, "packages"), filepath.Dir(member))
+			got = append(got, name)
+		}
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s matched %q, not %q", pattern, got, want)
+		}
 	}
 }

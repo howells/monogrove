@@ -72,10 +72,11 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 			continue
 		}
 		if exclusion, ok := strings.CutPrefix(pattern, "!"); ok {
-			exclusion = path.Clean(exclusion)
-			for folder := range included {
-				if doublestar.MatchUnvalidated(exclusion, folder) {
-					included[folder] = false
+			for _, exclusion := range expandBraces(exclusion) {
+				for folder := range included {
+					if doublestar.MatchUnvalidated(path.Clean(exclusion), folder) {
+						included[folder] = false
+					}
 				}
 			}
 			continue
@@ -112,8 +113,8 @@ func expandWorkspace(ctx context.Context, scanRoot, monorepoRoot string, pattern
 
 // matchFolders calls visit with every folder that parts, a pattern split at its
 // slashes, match below folder, which is relative to root. Like package managers it
-// follows links, leaves out node_modules, and only matches a hidden folder with a
-// part that starts with a dot. Links below "**" can go round in circles, so it
+// follows links, leaves out node_modules, and doesn't match a hidden folder with a
+// part that starts with a wildcard. Links below "**" can go round in circles, so it
 // can't go through a folder that is in above, the real paths of the ones it has
 // been through.
 func matchFolders(ctx context.Context, root, folder string, parts, above []string, visit func(string)) error {
@@ -125,11 +126,8 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 		return nil
 	}
 	part, rest := parts[0], parts[1:]
-	if part == "node_modules" {
-		return nil
-	}
-	if !strings.ContainsAny(part, `*?[\`) {
-		return matchFolders(ctx, root, path.Join(folder, part), rest, nil, visit)
+	if part == "." || part == "" { // the pattern is for root itself, or starts with a slash
+		return matchFolders(ctx, root, folder, rest, nil, visit)
 	}
 	if part == "**" {
 		resolved, err := filepath.EvalSymlinks(filepath.Join(root, folder))
@@ -148,12 +146,13 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 	for _, entry := range entries {
 		name := entry.Name()
 		if !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 || name == "node_modules" ||
-			strings.HasPrefix(name, ".") && !strings.HasPrefix(part, ".") {
+			strings.HasPrefix(name, ".") && strings.ContainsAny(part[:1], "*?") {
 			continue
 		}
 		if part == "**" {
 			err = matchFolders(ctx, root, path.Join(folder, name), parts, above, visit)
-		} else if doublestar.MatchUnvalidated(part, name) {
+		} else if doublestar.MatchUnvalidated(part, name) ||
+			doublestar.MatchUnvalidated(strings.ToLower(part), strings.ToLower(name)) { // as npm does on a Mac
 			err = matchFolders(ctx, root, path.Join(folder, name), rest, nil, visit)
 		}
 		if err != nil {
@@ -164,7 +163,7 @@ func matchFolders(ctx context.Context, root, folder string, parts, above []strin
 }
 
 // expandBraces returns the patterns that one with alternatives, such as
-// "{apps,packages/ui}/*", stands for.
+// "{apps,packages/ui}/*", stands for. Braces around a single one are part of a name.
 func expandBraces(pattern string) []string {
 	depth := 0
 	var cuts []int // the first opening brace, its commas and its closing brace
@@ -182,13 +181,23 @@ func expandBraces(pattern string) []string {
 				cuts = append(cuts, i)
 			}
 		case '}':
-			if depth--; depth == 0 {
-				var expanded []string
-				for n, end := range append(cuts, i)[1:] {
-					expanded = append(expanded, expandBraces(pattern[:cuts[0]]+pattern[cuts[n]+1:end]+pattern[i+1:])...)
-				}
-				return expanded
+			if depth--; depth != 0 {
+				depth = max(depth, 0) // one in a class, such as "[}]", closes nothing
+				continue
 			}
+			before, opened, closed := pattern[:cuts[0]], "", ""
+			if len(cuts) == 1 {
+				opened, closed = `\{`, `\}`
+			}
+			var expanded []string
+			for n, end := range append(cuts, i)[1:] {
+				for _, choice := range expandBraces(pattern[cuts[n]+1 : end]) {
+					for _, after := range expandBraces(pattern[i+1:]) {
+						expanded = append(expanded, before+opened+choice+closed+after)
+					}
+				}
+			}
+			return expanded
 		}
 	}
 	return []string{pattern}
@@ -196,9 +205,9 @@ func expandBraces(pattern string) []string {
 
 // readablePattern reports whether Monogrove can match a pattern the way package
 // managers do, and it only matches folders inside the workspace. They also accept
-// "../other", and forms such as "{1..3}" and "@(a|b)".
+// "../other", and forms such as "{1..3}", "@(a|b)" and "[[:alpha:]]".
 func readablePattern(pattern string) bool {
-	return pattern != "" && !path.IsAbs(pattern) && !strings.Contains(pattern, "..") && !strings.Contains(pattern, "(") && doublestar.ValidatePattern(pattern)
+	return pattern != "" && !path.IsAbs(pattern) && !strings.Contains(pattern, "..") && !strings.Contains(pattern, "(") && !strings.Contains(pattern, "[:") && doublestar.ValidatePattern(pattern)
 }
 
 // UnreadableWorkspaceError means that Monogrove can't tell which packages are in
