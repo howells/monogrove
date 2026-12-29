@@ -56,7 +56,7 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 	}
 	defer release()
 	if ctx.Err() == nil {
-		if err := checkBaseline(ctx, plan.Baseline, true); err != nil {
+		if err := checkBaseline(ctx, plan, true); err != nil {
 			return nil, err
 		}
 	}
@@ -82,8 +82,10 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 			break
 		}
 		progress(UpdateProgress{Package: target.Package, Done: i, Total: run.Count, Current: &target})
-		runTarget(ctx, root, plan.Baseline, &target)
-		recordChanges(&target, plan.Baseline, workspaces)
+		// If nothing ran, any change is someone else's, and wasn't reviewed.
+		if runTarget(ctx, root, plan, &target) {
+			recordChanges(&target, plan.Baseline, workspaces)
+		}
 		budget.apply(&target)
 		run.Projects = append(run.Projects, target)
 		progress(UpdateProgress{Package: target.Package, Done: i + 1, Total: run.Count, Finished: &target})
@@ -99,14 +101,14 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 	return run, nil
 }
 
-// runTarget makes one reviewed change. baseline is what the dependency files
-// must still contain.
-func runTarget(ctx context.Context, root string, baseline map[string]string, target *UpdateTarget) {
+// runTarget makes one reviewed change, and reports whether it got as far as
+// changing or running anything.
+func runTarget(ctx context.Context, root string, plan *UpdatePlan, target *UpdateTarget) bool {
 	if target.CatalogFile != "" {
 		// Edit pnpm-workspace.yaml, then install at the workspace root. `pnpm add`
 		// would replace the catalog reference with a version.
 		validate := func() error {
-			if err := checkBaseline(ctx, baseline, false); err != nil {
+			if err := checkBaseline(ctx, plan, false); err != nil {
 				return err
 			}
 			return validateCatalogTarget(root, target.Path, target.CatalogFile)
@@ -114,28 +116,30 @@ func runTarget(ctx context.Context, root string, baseline map[string]string, tar
 		edited, err := updater.WriteCatalogVersion(ctx, target.CatalogFile, target.CatalogName, target.Package, target.NewVersion, validate)
 		if err != nil {
 			target.Error = err.Error()
-			return
+			return false
 		}
-		baseline[target.CatalogFile] = scanner.InputHash(edited)
+		plan.Baseline[target.CatalogFile] = scanner.InputHash(edited)
 		result := updater.RunUpdate(ctx, target.Path, updater.PnpmInstall(), validate)
 		result.MutationApplied = true
 		result.OutcomeUnknown = !result.Success
 		applyUpdateResult(target, result)
 		target.ChangedFiles = []string{target.CatalogFile}
-		return
+		return true
 	}
 
 	command, err := targetCommand(*target)
 	if err != nil {
 		target.Error = err.Error()
-		return
+		return false
 	}
-	applyUpdateResult(target, updater.RunUpdate(ctx, target.Path, command, func() error {
-		if err := checkBaseline(ctx, baseline, false); err != nil {
+	result := updater.RunUpdate(ctx, target.Path, command, func() error {
+		if err := checkBaseline(ctx, plan, false); err != nil {
 			return err
 		}
 		return validateManifestTarget(root, target.Path)
-	}))
+	})
+	applyUpdateResult(target, result)
+	return result.Started
 }
 
 // targetCommand rebuilds a target's command from its parts, and refuses to

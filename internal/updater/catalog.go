@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -18,9 +21,9 @@ func PnpmInstall() Command {
 }
 
 // WriteCatalogVersion changes one entry in catalogFile and returns the file's
-// new content. The file is rewritten only when the edit succeeds, and keeps its
-// mode. validate is called before each step to check that the paths are still
-// the reviewed ones.
+// new content. The new file replaces the old one in one step, so that a full disk
+// can't leave half a catalog, and keeps its mode. validate is called before each
+// step to check that the paths are still the reviewed ones.
 func WriteCatalogVersion(ctx context.Context, catalogFile, catalogName, pkg, newValue string, validate func() error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -28,7 +31,7 @@ func WriteCatalogVersion(ctx context.Context, catalogFile, catalogName, pkg, new
 	if err := validate(); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(catalogFile, os.O_RDWR, 0)
+	file, err := os.Open(catalogFile)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", catalogFile, err)
 	}
@@ -44,29 +47,32 @@ func WriteCatalogVersion(ctx context.Context, catalogFile, catalogName, pkg, new
 	if err != nil {
 		return nil, err
 	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspecting %s: %w", catalogFile, err)
+	}
+	replacement, err := os.CreateTemp(filepath.Dir(catalogFile), ".pnpm-workspace-*.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("writing %s: %w", catalogFile, err)
+	}
+	defer os.Remove(replacement.Name()) // gone already if it replaced the catalog
+	defer replacement.Close()
+	_, err = replacement.Write(edited)
+	if err := cmp.Or(err, replacement.Chmod(info.Mode().Perm()), replacement.Sync()); err != nil {
+		return nil, fmt.Errorf("writing %s: %w", catalogFile, err)
+	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := validate(); err != nil {
 		return nil, err
 	}
-	// Re-check that the still-open descriptor is the regular file now named
-	// by catalogFile. The write then happens through that descriptor, so a
-	// later pathname or symlink swap cannot redirect the mutation.
 	if err := validateOpenCatalogFile(catalogFile, file); err != nil {
 		return nil, err
 	}
-	if err := file.Truncate(0); err != nil {
-		return nil, fmt.Errorf("truncating %s: %w", catalogFile, err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("seeking %s: %w", catalogFile, err)
-	}
-	if _, err := file.Write(edited); err != nil {
+	if err := os.Rename(replacement.Name(), catalogFile); err != nil {
 		return nil, fmt.Errorf("writing %s: %w", catalogFile, err)
-	}
-	if err := file.Sync(); err != nil {
-		return nil, fmt.Errorf("syncing %s: %w", catalogFile, err)
 	}
 	return edited, nil
 }
@@ -135,11 +141,45 @@ func SetCatalogVersion(content []byte, catalogName, pkg, newValue string) ([]byt
 	edited := []byte(strings.Join(lines, ""))
 
 	// Read the result back, because YAML can give characters in the new version
-	// a meaning of their own.
-	if node, err = catalogEntry(edited, catalogName, pkg); err != nil || node.Value != newValue {
+	// a meaning of their own, and share an entry between catalogs.
+	if after, err := catalogEntry(edited, catalogName, pkg); err != nil || after.Value != newValue || !onlyChange(content, edited, node.Value, newValue) {
 		return nil, cannotEdit
 	}
 	return edited, nil
+}
+
+// onlyChange reports whether two versions of a file differ in one value.
+func onlyChange(before, after []byte, from, to string) bool {
+	var old, edited any
+	if yaml.Unmarshal(before, &old) != nil || yaml.Unmarshal(after, &edited) != nil {
+		return false
+	}
+	changes := 0
+	var same func(a, b any) bool
+	same = func(a, b any) bool {
+		switch a := a.(type) {
+		case map[string]any:
+			b, ok := b.(map[string]any)
+			if !ok || len(a) != len(b) {
+				return false
+			}
+			for key, value := range a {
+				if other, ok := b[key]; !ok || !same(value, other) {
+					return false
+				}
+			}
+			return true
+		case []any:
+			b, ok := b.([]any)
+			return ok && slices.EqualFunc(a, b, same)
+		}
+		if reflect.DeepEqual(a, b) {
+			return true
+		}
+		changes++
+		return fmt.Sprint(a) == from && fmt.Sprint(b) == to
+	}
+	return same(old, edited) && changes == 1
 }
 
 // catalogEntry finds the version of pkg in a pnpm-workspace.yaml, where the

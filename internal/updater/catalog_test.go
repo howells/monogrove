@@ -269,3 +269,39 @@ func TestSetCatalogVersionReplacesTheWholeVersion(t *testing.T) {
 		t.Errorf("wrote a version YAML reads differently: %q", got)
 	}
 }
+
+func TestAnEntrySharedBetweenCatalogsIsChangedByHand(t *testing.T) {
+	content := []byte("catalog: &common\n  lib: ^1.0.0\ncatalogs:\n  old: *common\n")
+	if edited, err := SetCatalogVersion(content, "", "lib", "^2.0.0"); err == nil {
+		t.Errorf("edited both catalogs: %s", edited)
+	}
+}
+
+func TestACatalogThatCannotBeWrittenIsLeftAsItWas(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pnpm-workspace.yaml")
+	const content = "catalog:\n  lib: ^1.0.0\n"
+	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	write := func() error {
+		_, err := WriteCatalogVersion(context.Background(), path, "", "lib", "^2.0.0", func() error { return nil })
+		return err
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	err := write()
+	os.Chmod(dir, 0o700)
+	if got, _ := os.ReadFile(path); err == nil || string(got) != content {
+		t.Errorf("error = %v, catalog = %q", err, got)
+	}
+	if err := write(); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(path)
+	files, _ := os.ReadDir(dir)
+	if info.Mode().Perm() != 0o640 || len(files) != 1 {
+		t.Errorf("mode = %o, files = %v", info.Mode().Perm(), files)
+	}
+}

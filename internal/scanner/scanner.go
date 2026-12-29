@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -388,6 +389,30 @@ func findWorkspacePatterns(projectDir string, readFile func(string) ([]byte, err
 		}
 	}
 	return nil
+}
+
+// WorkspaceMembers returns the package.json of every package in the workspace at
+// root, in order. There are none when it isn't a workspace.
+func WorkspaceMembers(ctx context.Context, root string) ([]string, error) {
+	manifests, err := expandWorkspaceManifests(ctx, root, root, findWorkspacePatterns(root, New(root).fileReader()))
+	slices.Sort(manifests)
+	return manifests, err
+}
+
+// EnclosingWorkspace returns the folder above scanRoot whose workspace dir
+// belongs to, or nothing. A scan doesn't look there, but package managers do.
+func EnclosingWorkspace(ctx context.Context, scanRoot, dir string) (string, error) {
+	for folder := filepath.Clean(scanRoot); folder != filepath.Dir(folder); {
+		folder = filepath.Dir(folder)
+		members, err := WorkspaceMembers(ctx, folder)
+		if err != nil {
+			return "", err
+		}
+		if slices.Contains(members, filepath.Join(dir, "package.json")) {
+			return folder, nil
+		}
+	}
+	return "", nil
 }
 
 // expandWorkspaceManifests walks the workspace glob patterns of a monorepo and
@@ -1118,10 +1143,9 @@ func (s *scanState) catalogData(root string) *catalogData {
 	if data, err := s.readFile(filepath.Join(root, "pnpm-workspace.yaml")); err == nil {
 		var workspace pnpmWorkspaceFile
 		if yaml.Unmarshal(data, &workspace) == nil {
-			catalogs.def = workspace.Catalog
-			if catalogs.def == nil {
-				catalogs.def = workspace.Catalogs["default"]
-			}
+			catalogs.def = map[string]string{}
+			maps.Copy(catalogs.def, workspace.Catalogs["default"])
+			maps.Copy(catalogs.def, workspace.Catalog)
 			catalogs.named = workspace.Catalogs
 		}
 	}

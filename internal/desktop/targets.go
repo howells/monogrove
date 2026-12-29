@@ -123,9 +123,9 @@ func newCatalogTarget(
 
 // resolveTargetVersion picks the version to install.
 //
-//   - "currentRange" keeps the package.json range and lets the package manager
-//     choose the newest version it allows. There is nothing to do when that is
-//     the installed one.
+//   - "currentRange" asks for the package.json range, so that the package manager
+//     chooses the newest version it allows. It may raise the start of the range
+//     to that version. There is nothing to do when that is the installed one.
 //   - "nextMajor", for major and critical updates, takes the latest patch of the
 //     smallest later major in pkgInfo.MajorTips. A v3 project moves to v5 when
 //     the package never published a v4.

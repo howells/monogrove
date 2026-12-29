@@ -50,8 +50,11 @@ type ProjectUpdateRequest struct {
 // bulk plan covers. It is empty for per-package plans, which is how the runner
 // tells the two apart.
 type UpdatePlan struct {
-	GitStatus        map[string]string `json:"gitStatus,omitempty"`
-	Baseline         map[string]string `json:"baseline,omitempty"`
+	GitStatus map[string]string `json:"gitStatus,omitempty"`
+	Baseline  map[string]string `json:"baseline,omitempty"`
+	// Members has a hash of the list of packages in each workspace. One added
+	// later would be installed too, without having been reviewed.
+	Members          map[string]string `json:"members,omitempty"`
 	ImpactedProjects []string          `json:"impactedProjects,omitempty"`
 	Verification     string            `json:"verification,omitempty"`
 	Selection        []string          `json:"selection"`

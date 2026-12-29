@@ -17,7 +17,7 @@ Monogrove finds outdated and vulnerable npm packages across all the JavaScript p
 - `monogrove update <package> --all --dry-run --json`
 - `monogrove update <package> --projects <project-a>,<project-b> --dry-run --json`
 - `monogrove update <package> --projects <project-a>,<project-b> --yes --plan <plan-id> --json`
-- `--strategy security|currentRange|nextMajor|latest` on an update chooses the version. The default is `latest`.
+- `--strategy security|currentRange|nextMajor|latest` on an update chooses the version. The default is `latest`. `currentRange` installs the newest version that package.json allows, and the package manager may raise the start of the range to it.
 - `printf '%s' '{"package":"typescript","projects":["web"],"dryRun":true}' | monogrove update --payload-stdin --json`
 
 ## Invariants

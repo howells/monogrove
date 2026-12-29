@@ -197,6 +197,7 @@ func TestTheDefaultCatalogHasTwoSpellings(t *testing.T) {
 	for _, tc := range []struct{ catalog, wanted string }{
 		{"catalogs:\n  default:\n    label: npm:widget@^1.0.0\n", "catalog:"},
 		{"catalog:\n  label: npm:widget@^1.0.0\n", "catalog:default"},
+		{"catalog: {}\ncatalogs:\n  default:\n    label: npm:widget@^1.0.0\n", "catalog:"},
 	} {
 		root := t.TempDir()
 		writeTestFiles(t, root, map[string]string{

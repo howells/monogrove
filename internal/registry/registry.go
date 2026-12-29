@@ -23,7 +23,6 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/howells/monogrove/internal/cache"
-	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/updater"
 )
 
@@ -162,11 +161,7 @@ func New(opts ...Option) *Client {
 	httpClient := *c.httpClient
 	httpClient.CheckRedirect = c.checkRedirect
 	c.httpClient = &httpClient
-	prefs, err := config.LoadReviewPreferences()
-	c.permissionError = err
-	if err == nil {
-		c.permissions = prefs.AdvisoryPermissions
-	}
+	c.loadPermissions()
 	return c
 }
 

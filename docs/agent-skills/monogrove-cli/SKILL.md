@@ -49,7 +49,7 @@ monogrove investigate <package> --projects <project-a> --json
 monogrove update <package> --projects <project-a> --strategy security --dry-run --json
 ```
 
-`investigate` writes a prompt for looking into an upgrade and runs nothing. `--strategy` is `security`, `currentRange`, `nextMajor` or `latest`, which is the default.
+`investigate` writes a prompt for looking into an upgrade and runs nothing. `--strategy` is `security`, `currentRange`, `nextMajor` or `latest`, which is the default. `currentRange` installs the newest version that package.json allows, and the package manager may raise the start of the range to it.
 
 `monogrove defer <package> <version> --projects <project-a> --yes` stops suggesting a release, and `--restore` undoes it.
 
@@ -68,4 +68,4 @@ monogrove update <package> --projects <project-a> --strategy security --dry-run 
 - `--limit N` bounds list outputs and large list fields.
 - `--ndjson` streams list outputs one object per line.
 - Piped commands write JSON even without `--json`, except `help`, `version` and `config`.
-- Errors are JSON on stderr, and the exit code is 1.
+- Errors are JSON on stderr, and the exit code is 1. When only some updates fail, the full result is still on stdout.

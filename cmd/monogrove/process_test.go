@@ -87,6 +87,9 @@ func TestMistakesInACommandAreReportedBeforeAnyWork(t *testing.T) {
 		"defer zod 4.0.0 --yes":            "choose the projects",
 		"update zod --projects --dry-run":  "--projects requires a value",
 		"update zod --all --dry-run --nah": "unknown update option",
+		"update zod --yes=false --plan x":  "unknown update option",
+		"scan --json=false":                "unknown option",
+		"version --bogus":                  "usage: monogrove version",
 	} {
 		full := strings.Fields(args)
 		if !strings.Contains(args, "--root") {

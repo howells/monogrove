@@ -72,6 +72,7 @@ func main() {
 	}
 	switch command {
 	case "version", "--version", "-v":
+		exitOnUsageError(checkArguments(args, 0, "monogrove version"), errorOptions(args))
 		fmt.Printf("Monogrove %s\n", version)
 		return
 	case "help", "--help", "-h":

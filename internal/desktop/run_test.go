@@ -308,3 +308,102 @@ func TestAPrivateNameStaysPrivateAfterAFailedUpdate(t *testing.T) {
 	}
 	f.run(f.plan(UpdateRequest{Package: "lib"}))
 }
+
+func TestAnEditMadeDuringARunStopsTheRestOfIt(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "")
+	f.write(f.path("a", "package.json"), `{"dependencies":{"lib":"^1.0.0","other":"^1.0.0"}}`)
+	f.scan()
+	plan, err := f.service.DryRunProjectUpdateAll(t.Context(), ProjectUpdateRequest{Projects: []string{"a"}})
+	if err != nil || plan.Count != 2 {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	edited := false
+	run, err := f.service.RunProjectUpdateAll(t.Context(), ProjectUpdateRequest{Projects: []string{"a"}, PlanID: plan.PlanID}, func(UpdateProgress) {
+		if !edited {
+			edited = true
+			f.write(f.path("a", "package.json"), `{"dependencies":{"lib":"^1.0.0","other":"^1.0.0","extra":"^1.0.0"}}`)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := f.read(f.calls); calls != "" || run.Updated != 0 {
+		t.Errorf("updated %d, calls = %q", run.Updated, calls)
+	}
+}
+
+func TestAWorkspaceAboveTheProjectsFolderIsNotChanged(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "", "outer/packages/web")
+	f.write(f.path("outer", "package.json"), `{"workspaces":["packages/*"]}`)
+	f.service.SetRootDir(f.path("outer", "packages", "web"))
+	f.service.reg = registry.New(registry.WithoutCache(), registry.WithHTTPClient(&http.Client{Transport: latestIsTwo{}}))
+	f.scan()
+	if _, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"}); !hasCode(err, ErrorCodeRefused) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// latestIsTwo answers every request the way npm does in these tests.
+type latestIsTwo struct{}
+
+func (latestIsTwo) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Request: r, Body: io.NopCloser(strings.NewReader(`{"dist-tags":{"latest":"2.0.0"},"versions":{"1.0.0":{},"2.0.0":{}}}`))}, nil
+}
+
+func TestALockfileWithAnotherNameIsNotChanged(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "", "a")
+	f.write(f.path("a", "package-lock.json"), `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"^1.0.0"}},"node_modules/lib":{"version":"1.0.0"}}}`)
+	if err := os.Link(f.path("a", "package-lock.json"), filepath.Join(t.TempDir(), "other")); err != nil {
+		t.Fatal(err)
+	}
+	f.scan()
+	if _, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"}); !hasCode(err, ErrorCodeUnsafePath) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// Neither of these is in a file that the update itself would change.
+func TestAPlanStopsWhenItsSurroundingsChange(t *testing.T) {
+	for name, tc := range map[string]struct{ file, contents string }{
+		"a package joins the workspace": {"mono/packages/added/package.json", `{"name":"added"}`},
+		"pnpm settings appear above":    {"pnpm-workspace.yaml", "registries:\n  default: https://elsewhere.invalid\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeUpdate(t, "pnpm", "", "mono/packages/web")
+			f.write(f.path("mono", "package.json"), `{"packageManager":"pnpm@9.0.0"}`)
+			f.write(f.path("mono", "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
+			f.scan()
+			req := f.plan(UpdateRequest{Package: "lib"})
+			f.write(f.path(tc.file), tc.contents)
+			if _, err := f.service.RunUpdate(t.Context(), req, nil); !hasCode(err, ErrorCodeStalePlan) || f.read(f.calls) != "" {
+				t.Errorf("error = %v, calls = %q", err, f.read(f.calls))
+			}
+		})
+	}
+}
+
+func TestAnotherPackageUnderTheSameNameIsNotAnUpdate(t *testing.T) {
+	f := newFakeUpdate(t, "npm", `echo '{"dependencies":{"lib":"npm:replacement@^2.0.0"}}' > package.json
+echo '{"lockfileVersion":3,"packages":{"":{"dependencies":{"lib":"npm:replacement@^2.0.0"}},"node_modules/lib":{"name":"replacement","version":"2.0.0"}}}' > package-lock.json`, "a")
+	f.scan()
+	if run := f.run(f.plan(UpdateRequest{Package: "lib"})); run.Updated != 0 {
+		t.Errorf("run = %+v", run.Projects)
+	}
+}
+
+func TestIsRequested(t *testing.T) {
+	for _, tc := range []struct {
+		version, wanted string
+		want            bool
+	}{
+		{"2.0.0-beta.1", "2.0.0-beta.1", true},
+		{"2.0.0-beta.1", "^2.0.0-beta.1", true},
+		{"2.0.0-beta.2", "2.0.0-beta.1", false},
+		{"2.1.0", "^2.0.0", true},
+		{"1.0.0", "2.0.0", false},
+	} {
+		if got := isRequested(tc.version, tc.wanted); got != tc.want {
+			t.Errorf("isRequested(%q, %q) = %v", tc.version, tc.wanted, got)
+		}
+	}
+}

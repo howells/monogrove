@@ -233,8 +233,8 @@ func runReviewedUpdate(ctx context.Context, service *desktop.Service, opts updat
 	} else {
 		writeRun(os.Stdout, run)
 	}
-	if run.Updated < run.Count {
-		os.Exit(1)
+	if failed := run.Count - run.Updated; failed > 0 {
+		exitOnError(fmt.Errorf("%s failed, out of %d", quantity(failed, "update", "updates"), run.Count), opts.output)
 	}
 }
 

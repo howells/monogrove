@@ -61,12 +61,16 @@ func exitWithCode(code, message string, opts outputOptions) {
 	os.Exit(1)
 }
 
+// valueFlags are the flags that take a value.
+var valueFlags = []string{"--fields", "--limit", "--projects", "--plan", "--strategy", "--payload-json"}
+
 // splitFlags turns `--flag=value` into `--flag value`, so each flag is read in
-// one way.
+// one way. Other flags are left as they are, to be refused: `--yes=false` must
+// not count as `--yes`.
 func splitFlags(args []string) []string {
 	var split []string
 	for _, arg := range args {
-		if name, value, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(arg, "--") {
+		if name, value, ok := strings.Cut(arg, "="); ok && slices.Contains(valueFlags, name) {
 			split = append(split, name, value)
 		} else {
 			split = append(split, arg)

@@ -32,6 +32,7 @@ Usage:
   monogrove update <pkg> --projects a,b --dry-run [--json]  Preview updates for selected projects
   monogrove update <pkg> --all --dry-run       Preview updates for all outdated projects
   monogrove update <pkg> --projects a,b --plan <id> --yes  Run a reviewed plan
+  monogrove update ... --strategy security|currentRange|nextMajor|latest  Choose the version (latest unless you say)
   monogrove update --payload-stdin --dry-run   Read update JSON payload from stdin
   monogrove review [--projects a,b] [--refresh] [--json]  Review security findings and upgrades
   monogrove investigate <pkg> --projects a,b --json Print an upgrade investigation prompt
@@ -79,6 +80,7 @@ type commandSchemaCommand struct {
 	Arguments   []commandArgument `json:"arguments,omitempty"`
 	Flags       []commandFlag     `json:"flags,omitempty"`
 	Mutates     bool              `json:"mutates"`
+	RequiresYes bool              `json:"requiresYes"`
 }
 
 type commandArgument struct {
@@ -93,9 +95,8 @@ type commandFlag struct {
 }
 
 type commandSchemaSafety struct {
-	MutationsRequireYes bool   `json:"mutationsRequireYes"`
-	DryRunSupported     bool   `json:"dryRunSupported"`
-	InputValidation     string `json:"inputValidation"`
+	DryRunSupported bool   `json:"dryRunSupported"`
+	InputValidation string `json:"inputValidation"`
 }
 
 type commandSchemaOutput struct {
@@ -121,13 +122,13 @@ func schemaResponse() commandSchemaResponse {
 		Commands: []commandSchemaCommand{
 			{Name: "review", Description: "Security findings, release notes and lockfile coverage.", Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--refresh", Type: "boolean", Description: "Ignore cached registry and security results."})},
 			{Name: "investigate", Description: "Print a read-only upgrade investigation prompt for selected projects; runs nothing.", Arguments: []commandArgument{{Name: "package", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "One to ten selected projects."})},
-			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
-			{Name: "advisory-permission", Description: "Allow or revoke public OSV.dev security lookups for one package on its registry.", Mutates: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "allow|revoke", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this security lookup permission."})},
+			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
+			{Name: "advisory-permission", Description: "Allow or revoke public OSV.dev security lookups for one package on its registry.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "allow|revoke", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this security lookup permission."})},
 			{Name: "scan", Description: "Scan projects under the configured folder.", Flags: outputFlags},
 			{Name: "outdated", Description: "List outdated packages across projects.", Flags: outputFlags},
 			{Name: "check", Description: "Show dependency status for one project.", Arguments: []commandArgument{{Name: "project", Required: true}}, Flags: outputFlags},
 			{Name: "internal", Description: "Show packages your own projects publish.", Flags: outputFlags},
-			{Name: "update", Description: "Update or dry-run one package across selected projects.", Arguments: []commandArgument{{Name: "package", Required: false}}, Mutates: true, Flags: []commandFlag{
+			{Name: "update", Description: "Update or dry-run one package across selected projects.", Arguments: []commandArgument{{Name: "package", Required: false}}, Mutates: true, RequiresYes: true, Flags: []commandFlag{
 				{Name: "--plan", Type: "string", Description: "Run the reviewed plan ID with --yes and the same projects and strategy."},
 				{Name: "--strategy", Type: "string", Description: "security, currentRange, nextMajor or latest."},
 				{Name: "--dry-run", Type: "boolean", Description: "Preview commands without changing projects."},
@@ -144,9 +145,8 @@ func schemaResponse() commandSchemaResponse {
 			{Name: "schema", Description: "Describe commands, arguments, and flags as JSON."},
 		},
 		Safety: commandSchemaSafety{
-			MutationsRequireYes: true,
-			DryRunSupported:     true,
-			InputValidation:     "npm package names reject control characters, path traversal, query fragments, and shell-style arguments",
+			DryRunSupported: true,
+			InputValidation: "npm package names reject control characters, path traversal, query fragments, and shell-style arguments",
 		},
 		Output: commandSchemaOutput{
 			Formats: []string{"human", "json", "ndjson"},

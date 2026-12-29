@@ -46,6 +46,8 @@ type UpdateResult struct {
 	Success    bool   // Whether the command exited with code 0
 	Error      string // Error message if it failed
 
+	Started bool // Whether the command ran at all
+
 	// OutputTruncated reports that Output contains only the retained prefix.
 	// MutationApplied reports that a file mutation completed before a later
 	// step failed. OutcomeUnknown tells callers not to infer rollback or a
@@ -192,6 +194,7 @@ func RunUpdate(ctx context.Context, projectPath string, command Command, validat
 		result.Error = err.Error()
 		return result
 	}
+	result.Started = true
 
 	waitCh := make(chan error, 1)
 	go func() {

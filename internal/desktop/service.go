@@ -11,6 +11,7 @@ import (
 	"github.com/howells/monogrove/internal/advisory"
 	groveapp "github.com/howells/monogrove/internal/app"
 	"github.com/howells/monogrove/internal/registry"
+	"github.com/howells/monogrove/internal/scanner"
 )
 
 // Service owns the current desktop session state.
@@ -190,6 +191,14 @@ func (s *Service) ensureLoaded(ctx context.Context) (*groveapp.LoadResult, error
 func (s *Service) SetAdvisoryPermission(name string, allowed bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if allowed && !s.reg.HasProjects() {
+		// The permission is for the registry that the projects get it from.
+		scan, err := scanner.New(s.rootDir).Scan()
+		if err != nil {
+			return err
+		}
+		s.reg.UseProjects(scan.Projects, scanner.ResolvedGraph(scan.Projects).Nodes)
+	}
 	if err := s.reg.SetAdvisoryPermission(name, allowed); err != nil {
 		return explained(err)
 	}

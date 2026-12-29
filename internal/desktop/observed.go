@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/cache"
@@ -81,6 +82,13 @@ func usesByVersion(nodes []scanner.ResolvedNode, name string, projects []string)
 		}
 	}
 	return counts
+}
+
+// isRequested reports whether an installed version is what a target asked for: an
+// exact version, or a range. Ranges don't match prereleases, except the one a
+// range starts with.
+func isRequested(version, wanted string) bool {
+	return version == strings.TrimLeft(wanted, "^~>=") || satisfiesRange(version, wanted)
 }
 
 func advisoryIDs(advisories []advisory.Advisory) []string {
@@ -167,7 +175,8 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 				if target.CatalogFile != "" && (!d.IsCatalog || d.CatalogName != target.CatalogName || filepath.Join(catalogRootFor(p), "pnpm-workspace.yaml") != target.CatalogFile) {
 					continue
 				}
-				if d.Source != scanner.VersionSourceLockfile {
+				// The same name can now stand for a different package.
+				if d.Source != scanner.VersionSourceLockfile || d.RegistryPackageName() != name {
 					continue
 				}
 				observed := ObservedDependency{Project: p.Name, Version: d.Current, AdvisoryStatus: "unavailable"}
@@ -212,7 +221,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 			}
 		}
 		for _, observed := range target.Observed {
-			if !target.LockRefresh && !satisfiesRange(observed.Version, target.NewVersion) {
+			if !target.LockRefresh && !isRequested(observed.Version, target.NewVersion) {
 				target.Success = false
 				target.Error += fmt.Sprintf(" Requested %s, but %s is installed in %s.", target.NewVersion, observed.Version, observed.Project)
 			}
@@ -225,6 +234,14 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 			}
 			for _, coverage := range graph.Coverage {
 				if containsString(target.Consumers, coverage.Project) && coverage.Status != "checked" {
+					verified = false
+				}
+			}
+			// A fix made by updating the package itself must leave that package there.
+			for _, observed := range target.Observed {
+				if securityName == name && !target.LockRefresh && !slices.ContainsFunc(graph.Nodes, func(node scanner.ResolvedNode) bool {
+					return node.Project == observed.Project && node.Name == name && node.Version == observed.Version
+				}) {
 					verified = false
 				}
 			}

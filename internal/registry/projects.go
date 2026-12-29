@@ -69,6 +69,7 @@ func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.Resolve
 		}
 	}
 
+	c.loadPermissions()
 	shared := c.settings()
 	if c.rootDir != "" {
 		shared = loadNPMConfig(c.rootDir) // someone may have signed in since
@@ -99,6 +100,13 @@ func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.Resolve
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	c.npmConfig, c.sources = shared, sources
+}
+
+// HasProjects reports whether UseProjects has been called.
+func (c *Client) HasProjects() bool {
+	c.settingsMu.RLock()
+	defer c.settingsMu.RUnlock()
+	return c.sources != nil
 }
 
 // sourceOf returns where a package comes from: what the projects say, or the

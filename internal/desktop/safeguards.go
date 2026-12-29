@@ -54,7 +54,11 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 			files[filepath.Join(p.Path, "package.json")] = ""
 		}
 	}
+	plan.Members = map[string]string{}
 	for root := range roots {
+		if err := checkWorkspace(ctx, plan, result.Scan, root); err != nil {
+			return err
+		}
 		for _, name := range scanner.DependencyFiles {
 			files[filepath.Join(root, name)] = ""
 		}
@@ -137,6 +141,33 @@ func attachBaseline(ctx context.Context, plan *UpdatePlan, result *groveapp.Load
 	return nil
 }
 
+// checkWorkspace records which packages a workspace has, and refuses one that an
+// update can't be limited to.
+func checkWorkspace(ctx context.Context, plan *UpdatePlan, scan *scanner.ScanResult, root string) error {
+	outer, err := scanner.EnclosingWorkspace(ctx, scan.RootDir, root)
+	if err != nil {
+		return err
+	}
+	if outer != "" {
+		return newServiceError(ErrorCodeRefused, "%s is part of the workspace in %s, which is outside your projects folder; choose that folder to update it", root, outer)
+	}
+	members, err := scanner.WorkspaceMembers(ctx, root)
+	if err != nil {
+		return err
+	}
+	for _, manifest := range members {
+		if _, scanned := scan.Inputs[manifest]; !scanned && len(scan.Inputs) > 0 {
+			return newServiceError(ErrorCodeStalePlan, "%s was added since the last scan; rescan before planning an update", manifest)
+		}
+	}
+	plan.Members[root] = membersHash(members)
+	return nil
+}
+
+func membersHash(manifests []string) string {
+	return scanner.InputHash([]byte(strings.Join(manifests, "\n")))
+}
+
 // lockWorkspaces stops another Monogrove process, or another plan in this one,
 // from updating the same workspaces at the same time.
 func lockWorkspaces(plan *UpdatePlan) (release func(), err error) {
@@ -177,14 +208,30 @@ func dependencyHash(file string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("dependency input is not a regular file: %s", file)
 	}
+	// A package manager would change the file's other names along with it.
+	if slices.Contains(managedFiles, filepath.Base(file)) && hasMultipleHardLinks(info) {
+		return "", newServiceError(ErrorCodeUnsafePath, "%s has another name elsewhere on this Mac (a hard link), which an update would change too", file)
+	}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return "", err
 	}
 	return scanner.InputHash(b), nil
 }
-func checkBaseline(ctx context.Context, baseline map[string]string, checkGit bool) error {
-	for file, want := range baseline {
+
+// checkBaseline returns an error if anything the plan was reviewed against has
+// changed.
+func checkBaseline(ctx context.Context, plan *UpdatePlan, checkGit bool) error {
+	for root, want := range plan.Members {
+		members, err := scanner.WorkspaceMembers(ctx, root)
+		if err != nil {
+			return err
+		}
+		if membersHash(members) != want {
+			return newServiceError(ErrorCodeStalePlan, "packages were added to or removed from %s since the dry run; run a new dry run", root)
+		}
+	}
+	for file, want := range plan.Baseline {
 		have, err := dependencyHash(file)
 		if err != nil {
 			return err
@@ -194,7 +241,7 @@ func checkBaseline(ctx context.Context, baseline map[string]string, checkGit boo
 		}
 	}
 	if checkGit {
-		return checkDependencyGit(ctx, baseline)
+		return checkDependencyGit(ctx, plan.Baseline)
 	}
 	return nil
 }

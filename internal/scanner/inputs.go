@@ -12,12 +12,12 @@ import (
 
 // SettingsFiles say which registries a package manager uses. Those in the
 // folders above a project can apply to it too.
-var SettingsFiles = []string{".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml"}
+var SettingsFiles = []string{".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", "pnpm-workspace.yaml"}
 
 // DependencyFiles are the files in a project that decide what a package manager
 // installs, and from where.
 var DependencyFiles = append([]string{
-	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
 	".pnpmfile.cjs", ".pnpmfile.mjs",
 }, SettingsFiles...)
 
