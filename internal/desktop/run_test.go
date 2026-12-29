@@ -647,12 +647,51 @@ func TestOnlyTheUpdateItselfIsExpectedInAManifest(t *testing.T) {
 		{"2.0.0", `{"name":"web","dependencies":{"other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","scripts":{"x":"y"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{"name":"web","private":true,"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
-		{"2.0.0", `{"name":"web","bin":"./x.js","resolutions":{},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, true},
+		{"2.0.0", `{"name":"web","bin":"./x.js","dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","dependencies":{"lib":"catalog:","other":"1.0.0"}}`, false},
+		{"2.0.0", `{"name":"web","private":false,"resolutions":{},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, true},
 		{"2.0.0", `{"name":"web","resolutions":{"other":"2.0.0"},"dependencies":{"lib":"^2.0.0","other":"1.0.0"}}`, false},
 		{"2.0.0", `{`, false},
 	} {
-		if got := onlyUpdates(UpdateTarget{Package: "lib", NewVersion: tc.version}, []byte(before), []byte(tc.after)); got != tc.want {
+		if got := onlyUpdates(UpdateTarget{Package: "lib", NewVersion: tc.version}, []byte(before), []byte(tc.after), nil); got != tc.want {
 			t.Errorf("onlyUpdates to %s with %s = %v", tc.version, tc.after, got)
+		}
+	}
+}
+
+func TestOnlyTheUpdateItselfIsExpectedInACatalog(t *testing.T) {
+	const before = "packages: ['packages/*']\ncatalog:\n  other: 1.0.0\n  shared: ^1.0.0\n"
+	for _, tc := range []struct {
+		name, after string
+		references  string
+		want        bool
+	}{
+		{"lib", "packages: ['packages/*'] # kept\ncatalog:\n  lib: ^2.0.0\n  other: 1.0.0\n  shared: ^1.0.0\n", "catalog:", true},
+		{"lib", before + "catalogs:\n  tools:\n    lib: ^2.0.0\n", "catalog:tools", true},
+		{"lib", before, "", true},
+		{"lib", before + "  lib: ^3.0.0\n", "", false},
+		{"lib", before + "  lib: ^2.0.0\n  extra: 1.0.0\n", "catalog:", false},
+		{"lib", before + "  lib: ^2.0.0\noverrides:\n  other: 2.0.0\n", "catalog:", false},
+		{"shared", strings.Replace(before, "shared: ^1.0.0", "shared: ^2.0.0", 1), "catalog:", false}, // others can use it
+	} {
+		references, onlyAdds := catalogsWith(UpdateTarget{Package: tc.name, NewVersion: "2.0.0"}, []byte(before), []byte(tc.after))
+		if strings.Join(references, " ") != tc.references || onlyAdds != tc.want {
+			t.Errorf("%s in %q: %q, %v", tc.name, tc.after, references, onlyAdds)
+		}
+	}
+}
+
+func TestTidyDoesNotHideAnotherCommand(t *testing.T) {
+	const before = `{"name":"@acme/web","bin":{"web":"./a.js"},"exports":{"require":"./a.js"}}`
+	for after, want := range map[string]bool{
+		`{"name":"@acme/web","exports":{"require":"./a.js"},"bin":"./a.js"}`:       true,
+		`{"name":"@acme/web","exports":{"require":"./a.js"},"bin":"./b.js"}`:       false,
+		`{"name":"@acme/web","exports":{"require":"./a.js"},"bin":{"x":"./a.js"}}`: false,
+		`{"name":"@acme/web","exports":{},"bin":{"web":"./a.js"}}`:                 false,
+		`{"name":"@acme/web","exports":{"require":"./a.js"}}`:                      false,
+	} {
+		if got := onlyUpdates(UpdateTarget{}, []byte(before), []byte(after), nil); got != want {
+			t.Errorf("%s: %v", after, got)
 		}
 	}
 }
@@ -661,7 +700,7 @@ func TestAnAliasKeepsThePackageItStandsFor(t *testing.T) {
 	target := UpdateTarget{Package: "lib", RegistryName: "@acme/lib", NewVersion: "^1.0.0"}
 	for wanted, want := range map[string]bool{"npm:@acme/lib@^1.0.1": true, "npm:other@^1.0.1": false, "^1.0.1": false, "npm:@acme/lib@^2.0.0": false} {
 		after := `{"dependencies":{"lib":"` + wanted + `"}}`
-		if got := onlyUpdates(target, []byte(`{"dependencies":{"lib":"npm:@acme/lib@^1.0.0"}}`), []byte(after)); got != want {
+		if got := onlyUpdates(target, []byte(`{"dependencies":{"lib":"npm:@acme/lib@^1.0.0"}}`), []byte(after), nil); got != want {
 			t.Errorf("onlyUpdates with %s = %v", wanted, got)
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -88,7 +90,11 @@ func TestSecurityRefreshThroughRealPackageManagers(t *testing.T) {
 					version = "1.0.1"
 				}
 				metadata := func(v string) map[string]any {
-					item := map[string]any{"name": name, "version": v, "dist": map[string]string{"tarball": server.URL + "/" + name + "/-/" + name + "-" + v + ".tgz"}}
+					sum := sha512.Sum512(tarballs[name+"-"+v])
+					item := map[string]any{"name": name, "version": v, "dist": map[string]string{
+						"tarball":   server.URL + "/" + name + "/-/" + name + "-" + v + ".tgz",
+						"integrity": "sha512-" + base64.StdEncoding.EncodeToString(sum[:]),
+					}}
 					if name == "monogrove-parent" {
 						item["dependencies"] = map[string]string{"monogrove-child": childRange(v)}
 					}

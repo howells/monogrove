@@ -84,15 +84,15 @@ func (s *Service) runPlan(ctx context.Context, plan *UpdatePlan, progress func(U
 			break
 		}
 		progress(UpdateProgress{Package: target.Package, Done: i, Total: run.Count, Current: &target})
-		manifests := map[string][]byte{}
+		contents := map[string][]byte{}
 		for file := range plan.Baseline {
-			if filepath.Base(file) == "package.json" {
-				manifests[file], _ = os.ReadFile(file) // the run checks that it's the reviewed one
+			if name := filepath.Base(file); name == "package.json" || name == "pnpm-workspace.yaml" {
+				contents[file], _ = os.ReadFile(file) // the run checks that it's the reviewed one
 			}
 		}
 		// If no command ran, any other change is someone else's, and wasn't reviewed.
 		if runTarget(ctx, root, plan, &target) {
-			recordChanges(&target, manifests, plan.Baseline, workspaces)
+			recordChanges(&target, contents, plan.Baseline, workspaces)
 		}
 		budget.apply(&target)
 		run.Projects = append(run.Projects, target)

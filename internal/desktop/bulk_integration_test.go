@@ -142,8 +142,10 @@ func TestBulkUpdatesInARealWorkspace(t *testing.T) {
 	}
 	t.Setenv("COREPACK_HOME", cmp.Or(os.Getenv("COREPACK_HOME"), filepath.Join(home, ".cache", "node", "corepack")))
 	t.Setenv("HOME", t.TempDir()) // for its settings
-	for _, manager := range []string{"npm", "pnpm", "bun", "yarn@1.22.22", "yarn@4.9.2"} {
-		t.Run(manager, func(t *testing.T) {
+	for _, setup := range []string{"npm", "pnpm", "bun", "yarn@1.22.22", "yarn@4.9.2",
+		"pnpm catalogMode: strict", "pnpm catalogMode: prefer\ncatalog:\n  other: 1.0.0", "pnpm saveCatalogName: tools"} {
+		t.Run(setup, func(t *testing.T) {
+			manager, settings, _ := strings.Cut(setup, " ")
 			name, version, pinned := strings.Cut(manager, "@")
 			pin := ""
 			if pinned {
@@ -182,7 +184,7 @@ func TestBulkUpdatesInARealWorkspace(t *testing.T) {
 			case "yarn":
 				write(map[string]string{"yarn.lock": ""})
 			case "pnpm":
-				write(map[string]string{"pnpm-workspace.yaml": "packages: ['packages/*','examples/*','!packages/other']\n"})
+				write(map[string]string{"pnpm-workspace.yaml": "packages: ['packages/*','examples/*','!packages/other']\n" + settings + "\n"})
 			}
 			if _, err := exec.LookPath(name); err != nil {
 				t.Skip(name + " is not installed")
@@ -209,8 +211,15 @@ func TestBulkUpdatesInARealWorkspace(t *testing.T) {
 				t.Fatalf("%d planned, %v", plan.Count, err)
 			}
 			for _, target := range run.Projects {
-				if !target.Success {
+				// With a version that is already in the catalog, pnpm 10 leaves the lockfile as it was.
+				kept := settings != "" && strings.Contains(target.Error, "but 1.0.0 is installed")
+				if !target.Success && !kept {
 					t.Errorf("%s in %s: %s", target.Package, target.Path, target.Error)
+				}
+			}
+			if settings != "" {
+				if contents, err := os.ReadFile(filepath.Join(root, "mono", "pnpm-workspace.yaml")); err != nil || !strings.Contains(string(contents), "one: ") {
+					t.Skipf("pnpm %s has no such setting: %v", call("--version"), err)
 				}
 			}
 		})

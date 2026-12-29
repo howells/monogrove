@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/howells/monogrove/internal/cache"
 	"github.com/howells/monogrove/internal/scanner"
 	"golang.org/x/mod/semver"
+	"gopkg.in/yaml.v3"
 )
 
 type ObservedDependency struct {
@@ -39,16 +41,24 @@ func (t UpdateTarget) versionBefore(project string) string {
 // recordChanges lists the files an update changed. What a package manager is
 // expected to change becomes what the next update expects to find: the lockfile
 // and the version of the package in the target's own package.json. Yarn also
-// tidies the others in the workspace. manifests has each of them as it was
-// before. Any other change was not reviewed, so it stays unexpected and stops what
-// it affects.
-func recordChanges(target *UpdateTarget, manifests map[string][]byte, baseline map[string]string, workspaces []string) {
+// tidies the others in the workspace, and pnpm can add the version to a catalog.
+// contents has each of those files as it was before. Any other change was not
+// reviewed, so it stays unexpected and stops what it affects.
+func recordChanges(target *UpdateTarget, contents map[string][]byte, baseline map[string]string, workspaces []string) {
+	settings := filepath.Join(target.Workspace, "pnpm-workspace.yaml")
+	catalogs, onlyAdds := []string(nil), false
+	if after, err := os.ReadFile(settings); err == nil && !target.LockRefresh && target.CatalogFile == "" {
+		catalogs, onlyAdds = catalogsWith(*target, contents[settings], after)
+	}
 	for file, before := range baseline {
 		after, err := dependencyHash(file)
 		if err != nil || after == before {
 			continue
 		}
 		target.ChangedFiles = append(target.ChangedFiles, file)
+		if file == settings && onlyAdds && scanner.InputHash(contents[file]) == before {
+			baseline[file] = after
+		}
 		if workspaceOf(file, workspaces) != target.Workspace || !slices.Contains(managedFiles, filepath.Base(file)) {
 			continue
 		}
@@ -58,8 +68,8 @@ func recordChanges(target *UpdateTarget, manifests map[string][]byte, baseline m
 			if filepath.Dir(file) == target.Path {
 				expected = *target
 			}
-			if err != nil || scanner.InputHash(now) != after || scanner.InputHash(manifests[file]) != before ||
-				!onlyUpdates(expected, manifests[file], now) {
+			if err != nil || scanner.InputHash(now) != after || scanner.InputHash(contents[file]) != before ||
+				!onlyUpdates(expected, contents[file], now, catalogs) {
 				continue
 			}
 		}
@@ -72,10 +82,57 @@ func recordChanges(target *UpdateTarget, manifests map[string][]byte, baseline m
 	}
 }
 
+// catalogsWith returns a reference to each catalog in a pnpm-workspace.yaml that has
+// the version the target asked for, and whether adding that is all that changed.
+// pnpm does that when catalogMode or saveCatalogName is set.
+func catalogsWith(target UpdateTarget, before, after []byte) (references []string, onlyAdds bool) {
+	var was, is map[string]any
+	if yaml.Unmarshal(before, &was) != nil || yaml.Unmarshal(after, &is) != nil {
+		return nil, false
+	}
+	check := func(reference string, old, current any) {
+		had, _ := old.(map[string]any)
+		has, _ := current.(map[string]any)
+		if wanted, ok := has[target.Package].(string); ok && isAskedFor(target, wanted) {
+			references = append(references, reference)
+			if _, known := had[target.Package]; !known {
+				delete(has, target.Package)
+			}
+		}
+	}
+	check("catalog:", was["catalog"], is["catalog"])
+	old, _ := was["catalogs"].(map[string]any)
+	current, _ := is["catalogs"].(map[string]any)
+	for name, catalog := range current {
+		check("catalog:"+name, old[name], catalog)
+	}
+	empty := func(_ string, value any) bool {
+		section, ok := value.(map[string]any)
+		return value == nil || ok && len(section) == 0
+	}
+	for _, sections := range []map[string]any{old, current, was, is} {
+		maps.DeleteFunc(sections, empty)
+	}
+	return references, reflect.DeepEqual(was, is)
+}
+
+// isAskedFor reports whether a range that a package manager wrote starts at a version
+// that was asked for. npm and pnpm write their own range for the version they chose.
+func isAskedFor(target UpdateTarget, wanted string) bool {
+	if name := registryName(target); name != target.Package {
+		var ok bool
+		// Without the alias it would be another package.
+		if wanted, ok = strings.CutPrefix(wanted, "npm:"+name+"@"); !ok {
+			return false
+		}
+	}
+	return wanted == target.NewVersion || isRequested(inclusiveOperator.ReplaceAllString(wanted, ""), target.NewVersion)
+}
+
 // onlyUpdates reports whether two versions of a package.json differ in nothing but
-// the range of the target's package, and the new one starts at a version that was
-// asked for. npm and pnpm write their own range for the version they chose.
-func onlyUpdates(target UpdateTarget, before, after []byte) bool {
+// the range of the target's package, and the new one is what was asked for or a
+// reference to a catalog that has it.
+func onlyUpdates(target UpdateTarget, before, after []byte, catalogs []string) bool {
 	var was, is map[string]any
 	if json.Unmarshal(before, &was) != nil || json.Unmarshal(after, &is) != nil {
 		return false
@@ -89,15 +146,7 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 		}
 		if wanted, ok := current[target.Package].(string); ok {
 			has = true
-			version := wanted
-			if real := cmp.Or(target.RegistryName, target.Package); real != target.Package {
-				// Without the alias it would be another package.
-				if version, ok = strings.CutPrefix(wanted, "npm:"+real+"@"); !ok && wanted != old[target.Package] {
-					return false
-				}
-			}
-			if wanted != old[target.Package] && version != target.NewVersion &&
-				!isRequested(inclusiveOperator.ReplaceAllString(version, ""), target.NewVersion) {
+			if wanted != old[target.Package] && !slices.Contains(catalogs, wanted) && !isAskedFor(target, wanted) {
 				return false
 			}
 		}
@@ -105,18 +154,26 @@ func onlyUpdates(target UpdateTarget, before, after []byte) bool {
 		delete(current, target.Package)
 	}
 	for _, manifest := range []map[string]any{was, is} {
-		// Yarn rewrites these. They don't change what gets installed.
-		delete(manifest, "bin")
-		if manifest["private"] == false {
-			delete(manifest, "private")
-		}
-		// Moving the package can leave a section empty, or add one.
-		maps.DeleteFunc(manifest, func(_ string, value any) bool {
-			section, ok := value.(map[string]any)
-			return ok && len(section) == 0
-		})
+		tidy(manifest)
 	}
 	return had == has && reflect.DeepEqual(was, is)
+}
+
+// tidy makes the changes to a package.json that Yarn does. None of them changes what
+// the package.json means. Moving a package can also leave a section empty, or add one.
+func tidy(manifest map[string]any) {
+	if manifest["private"] == false {
+		delete(manifest, "private")
+	}
+	for _, name := range []string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "dependenciesMeta", "peerDependenciesMeta", "resolutions"} {
+		if section, ok := manifest[name].(map[string]any); ok && len(section) == 0 {
+			delete(manifest, name)
+		}
+	}
+	name, _ := manifest["name"].(string)
+	if commands, ok := manifest["bin"].(map[string]any); ok && len(commands) == 1 && commands[path.Base(name)] != nil {
+		manifest["bin"] = commands[path.Base(name)]
+	}
 }
 
 // managedFiles are the ones a package manager rewrites when it updates a package.
