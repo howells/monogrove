@@ -149,6 +149,26 @@ func TestSettingsChangedByAnUpdateStopTheNext(t *testing.T) {
 	}
 }
 
+func TestAPlanSaysWhenThePackageManagerIsMissing(t *testing.T) {
+	f := newFakeUpdate(t, "npm", "", "a")
+	f.scan()
+	missing := func() string {
+		t.Helper()
+		plan, err := f.service.DryRunUpdate(t.Context(), UpdateRequest{Package: "lib"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan.Projects[0].MissingPackageManager
+	}
+	if got := missing(); got != "" {
+		t.Errorf("missing = %q while npm is installed", got)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	if got := missing(); got != "npm" {
+		t.Errorf("missing = %q, want npm", got)
+	}
+}
+
 func TestAPlanNeedsAFreshScan(t *testing.T) {
 	for file, contents := range map[string]string{
 		"a/package.json":      `{"packageManager":"yarn@4.0.0"}`,
@@ -850,7 +870,7 @@ func TestAnEditDuringACatalogUpdateIsNotAccepted(t *testing.T) {
 	if err != nil || plan.Count != 2 || plan.Projects[0].CatalogFile == "" {
 		t.Fatalf("plan = %+v, %v", plan, err)
 	}
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin")
 	before := plan.Baseline[manifest]
 	if runTarget(t.Context(), root, plan, &plan.Projects[0]) {
 		t.Error("counted as run, so edits made meanwhile would be accepted")

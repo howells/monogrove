@@ -11,7 +11,7 @@ enum PromptTask: String, Codable, CaseIterable, Sendable {
 @Observable
 final class PromptState {
     var task = PromptTask.update
-    var strategy = UpdateStrategy.latest {
+    var strategy = UpdateStrategy.suggested {
         didSet { severityFilter = nil }
     }
     var packages: Set<String> = []

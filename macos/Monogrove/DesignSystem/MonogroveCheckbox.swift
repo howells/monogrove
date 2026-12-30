@@ -1,8 +1,6 @@
-import AppKit
 import SwiftUI
 
-/// The one checkbox, shared by SwiftUI rows and AppKit cells. Points are in an
-/// 16-point box with the origin at the top left.
+/// Points are in a 16-point box with the origin at the top left.
 private enum CheckboxArt {
     static let size = MonogroveMetrics.Control.checkboxSize
     static let radius: CGFloat = 4
@@ -15,13 +13,15 @@ struct MonogroveCheckbox: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let isOn: Bool
+    /// Some of what it stands for is ticked. Only shown while `isOn` is false.
+    var isMixed = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CheckboxArt.radius)
         ZStack {
-            if isOn {
+            if isOn || isMixed {
                 shape.fill(theme.accent)
-                Path { $0.addLines(CheckboxArt.tick) }
+                Path { $0.addLines(isOn ? CheckboxArt.tick : CheckboxArt.dash) }
                     .stroke(
                         theme.onAccent,
                         style: StrokeStyle(lineWidth: CheckboxArt.strokeWidth, lineCap: .round, lineJoin: .round)
@@ -36,53 +36,34 @@ struct MonogroveCheckbox: View {
     }
 }
 
-/// The same checkbox as a real button, so AppKit keeps its role, state and
-/// actions. Draws itself centred in whatever hit area it is given.
-final class CheckboxButton: NSButton {
-    init() {
-        super.init(frame: .zero)
-        setButtonType(.switch)
-        title = ""
-    }
+/// A row to tick: a checkbox, then whatever the row says.
+struct SelectableRow<Content: View>: View {
+    @Environment(MonogroveTheme.self) private var theme
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    let isOn: Bool
+    let accessibilityLabel: String
+    /// Rows of several lines align their checkbox with the first.
+    var alignment = VerticalAlignment.center
+    let toggle: () -> Void
+    @ViewBuilder let content: Content
 
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let origin = NSPoint(
-            x: bounds.midX - CheckboxArt.size / 2,
-            y: bounds.midY - CheckboxArt.size / 2
-        )
-        let isFilled = state != .off
-        let inset: CGFloat = isFilled ? 0 : 0.5
-        let box = NSBezierPath(
-            roundedRect: NSRect(origin: origin, size: NSSize(width: CheckboxArt.size, height: CheckboxArt.size))
-                .insetBy(dx: inset, dy: inset),
-            xRadius: CheckboxArt.radius - inset,
-            yRadius: CheckboxArt.radius - inset
-        )
-        guard isFilled else {
-            MonogroveColors.surface.setFill()
-            box.fill()
-            MonogroveColors.controlOutline.setStroke()
-            box.stroke()
-            return
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: alignment, spacing: 12) {
+                MonogroveCheckbox(isOn: isOn)
+                content
+            }
+            .padding(.vertical, alignment == .top ? 7 : 0)
+            .padding(.horizontal, MonogroveMetrics.Layout.outset)
+            .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Control.rowHeight, alignment: .leading)
+            .monogroveHoverSurface(cornerRadius: MonogroveMetrics.Control.standardRadius)
+            .contentShape(Rectangle())
         }
-        MonogroveColors.accent.setFill()
-        box.fill()
-
-        let mark = NSBezierPath()
-        for (index, point) in (state == .mixed ? CheckboxArt.dash : CheckboxArt.tick).enumerated() {
-            let position = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
-            if index == 0 { mark.move(to: position) } else { mark.line(to: position) }
-        }
-        mark.lineWidth = CheckboxArt.strokeWidth
-        mark.lineCapStyle = .round
-        mark.lineJoinStyle = .round
-        MonogroveColors.onAccent.setStroke()
-        mark.stroke()
+        .buttonStyle(.plain)
+        .padding(.horizontal, -MonogroveMetrics.Layout.outset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(isOn ? "selected" : "not selected")
+        .accessibilityAddTraits(.isToggle)
     }
 }

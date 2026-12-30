@@ -204,3 +204,32 @@ func BenchmarkWritePrompt(b *testing.B) {
 		})
 	}
 }
+
+func TestSuggestedVersionsFixWhatIsVulnerableAndUpdateTheRest(t *testing.T) {
+	result := promptSample()
+	// bike-hire has a vulnerable qs in its package.json as well.
+	bike := &result.Scan.Projects[0]
+	for _, name := range []string{"qs", "typescript"} {
+		result.RegistryData[name] = &registry.PackageInfo{Versions: []string{"7.0.0", "7.1.2"}}
+	}
+	bike.Dependencies = append(bike.Dependencies, scanner.Dependency{Name: "qs", Current: "6.5.2", Range: "^6.0.0", Latest: "7.0.0", Severity: scanner.Critical})
+	prompt, err := promptService(result).WritePrompt(context.Background(), PromptRequest{Task: PromptUpdate, Strategy: StrategySuggested, Packages: []string{"qs", "typescript"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- qs 6.5.2 to 6.5.3 (", "- typescript 6.0.3 to 7.1.2\n", "Update 2 npm packages in 2 projects."} {
+		if !strings.Contains(prompt.Text, want) {
+			t.Errorf("no %q in:\n%s", want, prompt.Text)
+		}
+	}
+	if strings.Contains(prompt.Text, "6.5.2 to 7.0.0") {
+		t.Errorf("both a fix and the latest version:\n%s", prompt.Text)
+	}
+	severities := map[string]string{}
+	for _, pkg := range prompt.Packages {
+		severities[pkg.Name] = pkg.Severity
+	}
+	if severities["qs"] != "HIGH" || severities["typescript"] != "major" {
+		t.Errorf("%v", severities)
+	}
+}

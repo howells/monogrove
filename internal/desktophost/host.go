@@ -208,6 +208,12 @@ func defaultDependencies() dependencies {
 	}
 }
 
+// deferResult has every project's updates again, so skipping a version needs no
+// rescan.
+type deferResult struct {
+	Repositories []desktop.Repository `json:"repositories"`
+}
+
 // Handle implements desktopprotocol.Handler.
 func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit desktopprotocol.EventEmitter) (any, error) {
 	switch request.Method {
@@ -250,6 +256,7 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 		defer h.session.Unlock()
 		service, ok := h.service.(interface {
 			DeferRelease(context.Context, string, string, []string, bool) error
+			Repositories(context.Context) ([]desktop.Repository, []string, error)
 		})
 		if !ok {
 			return nil, newError(desktopprotocol.CodeInternal, "deferrals unavailable", nil)
@@ -257,7 +264,11 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 		if err := service.DeferRelease(ctx, params.Package, params.Version, params.Projects, params.Deferred); err != nil {
 			return nil, err
 		}
-		return desktopprotocol.EmptyParams{}, nil
+		repositories, _, err := service.Repositories(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return deferResult{Repositories: repositories}, nil
 	case desktopprotocol.MethodAdvisoryPermission:
 		params, ok := request.Params.(desktopprotocol.AdvisoryPermissionParams)
 		if !ok {

@@ -100,7 +100,9 @@ func (s *Service) WritePrompt(ctx context.Context, req PromptRequest) (_ *Prompt
 	if req.Task != PromptUpdate && req.Task != PromptInvestigate {
 		return nil, fmt.Errorf("unknown prompt task %q", req.Task)
 	}
-	req.Strategy = normalizeUpdateStrategy(req.Strategy)
+	if req.Strategy != StrategySuggested {
+		req.Strategy = normalizeUpdateStrategy(req.Strategy)
+	}
 	result, err := s.ensureLoaded(ctx)
 	if err != nil {
 		return nil, err
@@ -226,7 +228,7 @@ func promptInstructions(req PromptRequest, selected []PromptChange, notes map[st
 		add(true, "commit", "Commit each project separately.")
 		add(true, "push", "Don't push anything.")
 	} else {
-		add(req.Strategy == StrategySecurity, "reach", "Check whether each project's code reaches the vulnerable part.")
+		add(slices.ContainsFunc(selected, func(c PromptChange) bool { return isRating(c.severity) }), "reach", "Check whether each project's code reaches the vulnerable part.")
 		add(upgrades, "changes", "List the breaking changes that affect each project's code.")
 		add(upgrades, "tests", "Say which breakages the tests would catch.")
 		add(upgrades, "together", "Name any other packages that have to move at the same time.")
@@ -284,7 +286,7 @@ func promptPackages(changes []PromptChange) []PromptPackage {
 			users[change.Package] = map[string]bool{}
 			packages = append(packages, PromptPackage{Name: change.Package, Severity: change.severity})
 		}
-		if promptRank(change.severity) > promptRank(packages[i].Severity) {
+		if urgency(change.severity) > urgency(packages[i].Severity) {
 			packages[i].Severity = change.severity
 		}
 		for _, project := range change.Projects {
@@ -300,16 +302,26 @@ func promptPackages(changes []PromptChange) []PromptPackage {
 	return packages
 }
 
-// promptRank orders severities. One prompt never mixes the two scales.
-func promptRank(severity string) int {
-	return max(severityRank(severity), advisory.Severity(severity).Rank())
+// isRating reports whether a severity is an advisory's rating, which is in
+// capitals, and not the size of a version change.
+func isRating(severity string) bool { return severity != "" && severity == strings.ToUpper(severity) }
+
+// urgency orders severities, with every security problem above every other update.
+func urgency(severity string) int {
+	if isRating(severity) {
+		return 10 + advisory.Severity(severity).Rank()
+	}
+	return severityRank(severity)
 }
 
 // promptChanges lists what the task could cover. An investigation also covers
 // vulnerable packages with no fix, and up-to-date ones there is guidance on.
 func promptChanges(result *groveapp.LoadResult, task PromptTask, strategy UpdateStrategy) []PromptChange {
-	if strategy == StrategySecurity {
+	switch strategy {
+	case StrategySecurity:
 		return securityChanges(result.Findings, task)
+	case StrategySuggested:
+		return suggestedChanges(result, task)
 	}
 	guided := map[string][]guidance.Note{}
 	if task == PromptInvestigate {
@@ -362,6 +374,23 @@ func promptChanges(result *groveapp.LoadResult, task PromptTask, strategy Update
 		}
 	}
 	return changes
+}
+
+// suggestedChanges fixes what is vulnerable and takes everything else to its
+// latest version.
+func suggestedChanges(result *groveapp.LoadResult, task PromptTask) []PromptChange {
+	type use struct{ pkg, project string }
+	vulnerable := map[use]bool{}
+	for _, finding := range result.Findings {
+		for _, node := range finding.Instances {
+			vulnerable[use{finding.Package, node.Project}] = true
+		}
+	}
+	rest := slices.DeleteFunc(promptChanges(result, task, StrategyLatest), func(change PromptChange) bool {
+		// A catalog entry can only go to one version.
+		return slices.ContainsFunc(change.Projects, func(project string) bool { return vulnerable[use{change.Package, project}] })
+	})
+	return append(securityChanges(result.Findings, task), rest...)
 }
 
 func securityChanges(findings []groveapp.Finding, task PromptTask) []PromptChange {

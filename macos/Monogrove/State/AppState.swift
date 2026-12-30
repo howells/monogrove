@@ -9,28 +9,23 @@ enum WorkspacePhase: Equatable {
     case failed(String)
 }
 
-struct PackageProjectUsage: Identifiable, Equatable, Sendable {
-    let projectName: String
-    let version: String
-    let source: String
-    let severity: Severity
-    /// Set when a security advisory raised `severity` to critical.
-    var advisoryTone: Severity? = nil
+/// The window's tabs, in order.
+enum WorkspacePane: CaseIterable {
+    case projects, packages, prompt
 
-    var id: String { projectName }
-    var isEligible: Bool { severity.isOutdated }
-    var disabledDescription: String? {
-        switch severity {
-        case .current: "Already current; no update is available."
-        case .unknown: "Monogrove can't tell whether this project is behind."
-        default: nil
+    var title: String {
+        switch self {
+        case .projects: "Projects"
+        case .packages: "Packages"
+        case .prompt: "Prompt"
         }
     }
 }
 
-/// The three things the window can show.
-enum WorkspacePane: Hashable {
-    case review, packages, prompt
+/// Where a link was followed from, to go back to.
+struct ReturnPoint: Equatable {
+    let pane: WorkspacePane
+    let title: String
 }
 
 /// Scan/bootstrap state kept separate from selection and update execution so
@@ -43,34 +38,8 @@ final class WorkspaceState {
     var loadProgress: LoadProgress?
     var updateInfo: AppUpdateInfo?
     var statusMessage: String?
+    var scannedAt: Date?
     var bootstrap: BootstrapResponse?
-}
-
-/// The user's current choices, kept apart from the workspace data.
-@MainActor
-@Observable
-final class SelectionState {
-    var selectedPackageID: String?
-    var selectedProjectNames: Set<String> = []
-    var selectedUsageProjectNames: Set<String> = []
-    var usageSelectionAnchor: Int?
-    var packageSearch = ""
-    var severityFilter: Severity?
-    var showOnlyOutdated = true
-
-    @discardableResult
-    func selectInitialPackage(from packages: [PackageSpread]) -> Bool {
-        let previous = selectedPackageID
-        if selectedPackageID == nil || !packages.contains(where: { $0.id == selectedPackageID }) {
-            selectedPackageID = packages.first?.id
-        }
-        return previous != selectedPackageID
-    }
-
-    func resetUsageSelection(to projectNames: Set<String> = []) {
-        selectedUsageProjectNames = projectNames
-        usageSelectionAnchor = nil
-    }
 }
 
 /// State for the review-before-mutation workflow. A reviewed plan is not a
@@ -78,25 +47,29 @@ final class SelectionState {
 @MainActor
 @Observable
 final class UpdatePlanState {
-    var strategy: UpdateStrategy = .currentRange
     var plan: UpdatePlan?
+    /// What was asked for but can't run, because its package manager isn't installed.
+    var blocked: [UpdateTarget] = []
     var progress: UpdateProgress?
     var result: UpdateRun?
-    var isPlanning = false
+    /// The preview being prepared. An answer to any other is out of date.
+    var planningID: UUID?
     var isExecuting = false
     var errorMessage: String?
 
-    /// Whether there is anything for the inspector to show beyond its empty
-    /// prompt. Review hides the inspector until a plan, run or error exists.
+    var isPlanning: Bool { planningID != nil }
+
+    /// Whether the preview panel has anything to show.
     var hasContent: Bool {
-        plan != nil || result != nil || isPlanning || isExecuting || errorMessage != nil
+        plan != nil || !blocked.isEmpty || result != nil || isPlanning || isExecuting || errorMessage != nil
     }
 
     func reset() {
         plan = nil
+        blocked = []
         progress = nil
         result = nil
-        isPlanning = false
+        planningID = nil
         isExecuting = false
         errorMessage = nil
     }

@@ -1,123 +1,101 @@
 import SwiftUI
 
+/// The last look before commands change more than one project.
 struct UpdateConfirmationSheet: View {
     @Environment(MonogroveTheme.self) private var theme
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focusedControl: FocusedControl?
-
-    enum FocusedControl: Hashable {
-        case acknowledge
-        case run
-    }
+    @FocusState private var isCancelFocused: Bool
 
     let plan: UpdatePlan
+    /// How many projects it updates. One can have several workspaces.
+    let projectCount: Int
     let confirmation: UpdateConfirmationState
     let cancel: () -> Void
     let run: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Label {
-                Text("Confirm project changes")
-                    .foregroundStyle(theme.ink)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(theme.severityGraphic(.major))
-            }
-            .labelStyle(IconColumnLabelStyle())
-            .imageScale(.small)
-            .font(.monogrove(size: 18, weight: .medium))
-
-            Text("Monogrove will run \(plan.count) reviewed package-manager command\(plan.count == 1 ? "" : "s"). These commands can change package.json files and lockfiles.")
-                .font(.monogrove(size: 13))
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !plan.otherAffectedProjects.isEmpty || plan.verification != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !plan.otherAffectedProjects.isEmpty {
-                        Text("Also affects \(plan.otherAffectedProjects.formatted(.list(type: .and)))")
-                            .foregroundStyle(theme.secondaryInk)
-                    }
-                    if let verification = plan.verification {
-                        Text(verification).foregroundStyle(theme.muted)
-                    }
-                }
-                .font(.monogrove(size: 12))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.secondarySurface, in: RoundedRectangle(cornerRadius: 6))
-            }
-            Toggle(
-                isOn: Binding(
-                    get: { confirmation.acknowledged },
-                    set: { confirmation.acknowledged = $0 }
-                )
-            ) {
-                Text("I reviewed the commands and understand these project files will change.")
-                    // The checkbox leaves 21pt before its label; the icon column leaves 22.
-                    .padding(.leading, 1)
-            }
-            .focused($focusedControl, equals: .acknowledge)
-            .accessibilityHint("This acknowledgement and the countdown are both required.")
-
-            HStack {
-                if confirmation.isReady {
-                    Label("Ready to run", systemImage: "checkmark.circle")
-                        .foregroundStyle(theme.ink)
-                } else if confirmation.hasElapsed {
-                    Label(
-                        "Acknowledge the review to continue",
-                        systemImage: "checkmark.square"
-                    )
-                    .foregroundStyle(theme.muted)
-                } else {
-                    Label(
-                        "Available in \(confirmation.secondsRemaining) \(confirmation.secondsRemaining == 1 ? "second" : "seconds")",
-                        systemImage: "clock"
-                    )
-                    .foregroundStyle(theme.muted)
-                }
-                Spacer()
-            }
-            .labelStyle(IconColumnLabelStyle())
-            .font(.monogrove(size: 12))
-
+        let projects = TextFormat.count(projectCount, "project")
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Update \(plan.package) in \(projects)?")
+                .font(MonogroveTypography.detailTitle)
+                .foregroundStyle(theme.ink)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 16)
             Divider()
-            HStack {
+            ViewThatFits(in: .vertical) {
+                targets
+                ScrollView { targets }
+            }
+            .frame(maxHeight: 340)
+            VStack(alignment: .leading, spacing: 6) {
+                if !plan.otherAffectedProjects.isEmpty {
+                    Text("Also changes what \(plan.otherAffectedProjects.formatted(.list(type: .and))) installs, because of a shared lockfile.")
+                }
+                Text("This changes package.json and the lockfile in each. Install scripts may run. Tests and builds won’t.")
+            }
+            .font(MonogroveTypography.body)
+            .foregroundStyle(theme.secondaryInk)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 16)
+            Button { confirmation.acknowledged.toggle() } label: {
+                HStack(spacing: 8) {
+                    MonogroveCheckbox(isOn: confirmation.acknowledged)
+                    Text(plan.projects.count == 1 ? "I’ve read the command" : "I’ve read the \(plan.projects.count) commands")
+                        .font(MonogroveTypography.reading)
+                        .foregroundStyle(theme.ink)
+                }
+                .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(confirmation.acknowledged ? "selected" : "not selected")
+            .accessibilityAddTraits(.isToggle)
+            .padding(.vertical, 12)
+            HStack(spacing: 8) {
                 Spacer()
-                NativeFocusButton(
-                    title: "Cancel",
-                    keyEquivalent: "\u{1B}",
-                    requestsFocus: true,
-                    action: cancelAndDismiss
-                )
-                    .fixedSize()
-
-                Button("Run update") {
+                if confirmation.acknowledged, !confirmation.hasElapsed {
+                    Text("Ready in \(confirmation.secondsRemaining)")
+                        .font(MonogroveTypography.compactVersion)
+                        .foregroundStyle(theme.muted)
+                }
+                Button("Cancel", action: close)
+                    .buttonStyle(MonogroveButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    // The cancel shortcut covers Escape alone, and Macs also cancel with ⌘.
+                    .background {
+                        Button("Cancel", action: close)
+                            .keyboardShortcut(".", modifiers: .command)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
+                    .focused($isCancelFocused)
+                Button("Update \(projects)") {
                     guard confirmation.isReady else { return }
                     run()
                     dismiss()
                 }
+                .buttonStyle(MonogroveButtonStyle(kind: .primary))
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
                 .disabled(!confirmation.isReady)
-                .focused($focusedControl, equals: .run)
-                .accessibilityHint(
-                    confirmation.isReady
-                        ? "Runs the reviewed update plan."
-                        : "Disabled until acknowledgement and countdown are complete."
-                )
             }
         }
         .padding(20)
-        .frame(width: 500)
+        .frame(width: 440)
+        .background(theme.surface)
+        .defaultFocus($isCancelFocused, true)
         .interactiveDismissDisabled(true)
         .onDisappear { confirmation.cancel() }
     }
 
-    private func cancelAndDismiss() {
+    private func close() {
         cancel()
         dismiss()
+    }
+
+    private var targets: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(plan.projects) { UpdateTargetRow(target: $0, package: plan.package) }
+        }
     }
 }

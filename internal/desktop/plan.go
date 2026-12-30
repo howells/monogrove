@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os/exec"
 	"sort"
 
 	groveapp "github.com/howells/monogrove/internal/app"
@@ -21,6 +22,8 @@ import (
 //   - "security": the nearest published version that clears known advisories
 //   - "nextMajor": the latest patch of the next available major
 //   - "latest": the newest version
+//   - "suggested": security where a package is vulnerable, otherwise latest. Only
+//     a prompt can use it.
 type UpdateStrategy string
 
 const (
@@ -28,6 +31,7 @@ const (
 	StrategySecurity     UpdateStrategy = "security"
 	StrategyLatest       UpdateStrategy = "latest"
 	StrategyNextMajor    UpdateStrategy = "nextMajor"
+	StrategySuggested    UpdateStrategy = "suggested"
 )
 
 // UpdateRequest describes a selected package update from the GUI.
@@ -113,9 +117,8 @@ type UpdateTarget struct {
 	MutationApplied bool `json:"mutationApplied,omitempty"`
 	OutcomeUnknown  bool `json:"outcomeUnknown,omitempty"`
 
-	// MissingPackageManager is the PM binary name when this target failed
-	// because the binary wasn't on $PATH. The frontend uses this to group
-	// identical failures into a single banner.
+	// MissingPackageManager names the package manager when it isn't on $PATH, so
+	// a plan can say so before anything runs.
 	MissingPackageManager string `json:"missingPackageManager,omitempty"`
 }
 
@@ -171,6 +174,9 @@ func (s *Service) finishPlan(ctx context.Context, plan *UpdatePlan, result *grov
 		target := &plan.Projects[i]
 		if target.Package == "" {
 			target.Package = plan.Package
+		}
+		if _, err := exec.LookPath(target.PackageManager); err != nil {
+			target.MissingPackageManager = target.PackageManager
 		}
 		for _, name := range []string{registryName(*target), target.SecurityPackage} {
 			if name != "" && reg.MayBePrivate(name) {

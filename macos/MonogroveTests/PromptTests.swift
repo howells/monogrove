@@ -25,7 +25,7 @@ final class PromptTests: XCTestCase {
 
         XCTAssertEqual(prompt.request, PromptRequest(
             task: .update,
-            strategy: .latest,
+            strategy: .suggested,
             packages: ["react", "zod"],
             exceptProjects: ["beta"],
             exceptInstructions: ["commit"],
@@ -56,9 +56,8 @@ final class PromptTests: XCTestCase {
         coordinator.prompt.exceptProjects = ["alpha"]
         coordinator.prompt.packageSearch = "zo"
 
-        coordinator.openPrompt(.investigate, strategy: .security, package: "react")
+        coordinator.openPrompt(.investigate, strategy: .security, packages: ["react"])
 
-        // Prompt stays open without an installed graph, unlike Review.
         XCTAssertEqual(coordinator.pane, .prompt)
         XCTAssertEqual(coordinator.prompt.packages, ["react"])
         XCTAssertEqual(coordinator.prompt.exceptProjects, [])
@@ -77,11 +76,11 @@ final class PromptTests: XCTestCase {
             )
         }
         let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
-        var snapshot = PreviewFixtures.workspace
+        var snapshot = PreviewFixtures.workspace()
         snapshot.findings = [finding("6.0.5", ["alpha", "beta"]), finding("7.0.3", ["gamma", "delta"])]
         coordinator.workspace.snapshot = snapshot
 
-        coordinator.openPrompt(.investigate, strategy: .security, package: "cross-spawn", projects: ["alpha"])
+        coordinator.openPrompt(.investigate, strategy: .security, packages: ["cross-spawn"], projects: ["alpha"])
 
         XCTAssertEqual(coordinator.prompt.exceptProjects, ["beta", "gamma", "delta"])
     }

@@ -10,6 +10,8 @@ enum MonogroveMetrics {
         static let minimumWidth: CGFloat = 1_040
         static let minimumHeight: CGFloat = 680
         static let titlebarHeight: CGFloat = 48
+        /// The window buttons, and the space before the tabs beside them.
+        static let windowButtonsWidth: CGFloat = 92
         static let sidebarWidth: CGFloat = 288
         static let inspectorWidth: CGFloat = 340
         static let separatorWidth: CGFloat = 1
@@ -30,8 +32,8 @@ enum MonogroveMetrics {
         static let chevronInset: CGFloat = 3.5
         /// One row of a header, excluding the divider beneath it.
         static let bandHeight: CGFloat = 39
-        /// Two bands and the divider between them.
-        static let doubleBandHeight: CGFloat = 79
+        /// A pane's header with a title and a line under it.
+        static let headerHeight: CGFloat = 51
         /// With its divider, the same height as the titlebar.
         static let footerHeight: CGFloat = 47
         /// Space between a divider and the first or last row of a list.
@@ -40,30 +42,25 @@ enum MonogroveMetrics {
 
     enum Sidebar {
         static let packageRowHeight: CGFloat = 30
+        static let headingHeight: CGFloat = 32
         /// Leaves a point clear above and below, so neighbouring rows never touch.
         static let highlightHeight: CGFloat = 28
     }
 
-    enum Detail {
-        static let versionRowHeight: CGFloat = 26
-        static let versionSourceWidth: CGFloat = 136
-        static let versionCountWidth: CGFloat = 54
-        static let severityWidth: CGFloat = 76
-        static let distributionBarHeight: CGFloat = 6
-        static let initialSplitRatio: CGFloat = 0.48
-        static let minimumVersionPaneHeight: CGFloat = 160
-        static let minimumProjectsPaneHeight: CGFloat = 130
-    }
-
-    enum Targets {
-        static let rowHeight: CGFloat = 36
-        static let columnGap: CGFloat = 16
-        /// Below two of these the grid drops to one column, so project paths
-        /// keep room to read instead of truncating into each other.
-        static let minimumColumnWidth: CGFloat = 240
+    enum Packages {
+        /// Room for each group's version, so what follows starts on one edge.
+        static let versionWidth: CGFloat = 72
+        static let groupHeight: CGFloat = 34
+        /// A checkbox and its gap, so projects start under their version.
+        static let placeInset: CGFloat = 28
+        static let placeWidth: CGFloat = 260
+        static let placeHeight: CGFloat = 32
+        /// A comfortable line of text.
+        static let readingWidth: CGFloat = 620
     }
 
     enum Control {
+        static let rowHeight: CGFloat = 30
         static let checkboxSize: CGFloat = 16
         static let compactHeight: CGFloat = 24
         static let standardHeight: CGFloat = 28
@@ -74,12 +71,15 @@ enum MonogroveMetrics {
         static let statusDotSize: CGFloat = 6
     }
 
-    enum Review {
-        /// Room for an advisory ID on one line.
-        static let minimumFactWidth: CGFloat = 160
-        static let projectRowHeight: CGFloat = 30
-        /// The column of project names. What follows starts on one edge after it.
-        static let projectNameWidth: CGFloat = 240
+    enum Projects {
+        static let rowHeight: CGFloat = 36
+        static let highlightHeight: CGFloat = 34
+        static let minimumNameWidth: CGFloat = 180
+        static let packageWidth: CGFloat = 130
+        /// Where a version starts under its package's star.
+        static let packageInset: CGFloat = 20
+        static let versionWidth: CGFloat = 50
+        static let noticeHeight: CGFloat = 40
     }
 
     enum Prompt {
@@ -126,11 +126,7 @@ enum MonogroveAppKitTypography {
         ofSize: 11.5,
         weight: .regular
     )
-    static let targetName = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-    static let targetVersion = NSFont.monospacedDigitSystemFont(
-        ofSize: 11.5,
-        weight: .regular
-    )
+    static let heading = NSFont.systemFont(ofSize: 12, weight: .medium)
 }
 
 enum MonogroveMotion {

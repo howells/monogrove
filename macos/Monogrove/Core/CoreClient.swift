@@ -226,14 +226,10 @@ actor CoreClient {
         try await request(.bootstrap, params: EmptyParams())
     }
 
-    func load(projectFilter: [String]) async throws -> Snapshot {
-        try await request(.load, params: LoadParams(projectFilter: projectFilter))
-    }
-
-    func load(projectFilter: [String], requestID: UUID, force: Bool = false) async throws -> Snapshot {
+    func load(requestID: UUID = UUID(), force: Bool = false) async throws -> Snapshot {
         try await request(
             .load,
-            params: LoadParams(projectFilter: projectFilter, force: force),
+            params: LoadParams(projectFilter: [], force: force),
             requestID: requestID
         )
     }

@@ -329,7 +329,7 @@ final class CoreClientTests: XCTestCase {
         let root = try await client.setRoot(workspace.path(percentEncoded: false))
         XCTAssertEqual(root.rootDir, canonicalWorkspace)
 
-        let snapshot = try await client.load(projectFilter: [])
+        let snapshot = try await client.load()
         XCTAssertEqual(snapshot.rootDir, canonicalWorkspace)
         XCTAssertEqual(snapshot.stats.totalProjects, 1)
         XCTAssertTrue(snapshot.availableProjects.contains { $0.name == "fixture" })

@@ -11,7 +11,7 @@ import (
 	"github.com/howells/monogrove/internal/desktop"
 )
 
-const promptUsage = "monogrove prompt [<package>...] [--projects a,b] [--strategy latest] [--investigate] [--json]"
+const promptUsage = "monogrove prompt [<package>...] [--projects a,b] [--strategy suggested] [--investigate] [--json]"
 
 type promptOptions struct {
 	request  desktop.PromptRequest
@@ -20,7 +20,7 @@ type promptOptions struct {
 }
 
 func parsePromptOptions(args []string) (promptOptions, error) {
-	opts := promptOptions{request: desktop.PromptRequest{Task: desktop.PromptUpdate, Strategy: desktop.StrategyLatest}}
+	opts := promptOptions{request: desktop.PromptRequest{Task: desktop.PromptUpdate, Strategy: desktop.StrategySuggested}}
 	args, investigate := takeSwitch(args, "--investigate")
 	if investigate {
 		opts.request.Task = desktop.PromptInvestigate
@@ -35,8 +35,10 @@ func parsePromptOptions(args []string) (promptOptions, error) {
 		if err != nil {
 			return opts, err
 		}
-		if opts.request.Strategy, err = parseStrategy(value); err != nil {
-			return opts, err
+		if value != string(desktop.StrategySuggested) {
+			if opts.request.Strategy, err = parseStrategy(value); err != nil {
+				return opts, err
+			}
 		}
 		args = slices.Delete(args, i, i+2)
 	}

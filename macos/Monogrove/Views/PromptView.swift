@@ -40,7 +40,7 @@ struct PromptView: View {
             ForEach(visible) { package in
                 SelectableRow(
                     isOn: state.packages.contains(package.name),
-                    accessibilityLabel: "\(package.name), \(package.severityTitle), \(ReviewFormat.count(package.projects, "project"))",
+                    accessibilityLabel: "\(package.name), \(package.severityTitle), \(TextFormat.count(package.projects, "project"))",
                     toggle: { state.toggle(package: package.name) }
                 ) {
                     rowName(package.name)
@@ -66,7 +66,7 @@ struct PromptView: View {
             ForEach(visible) { project in
                 SelectableRow(
                     isOn: !state.exceptProjects.contains(project.name),
-                    accessibilityLabel: "\(project.name), \(ReviewFormat.count(project.changes, "package"))",
+                    accessibilityLabel: "\(project.name), \(TextFormat.count(project.changes, "package"))",
                     toggle: { state.toggle(project: project.name) }
                 ) {
                     rowName(project.name)
@@ -188,7 +188,7 @@ private struct PromptPane: View {
                 )
                 MonogroveTabs(
                     accessibilityLabel: "Update strategy",
-                    options: UpdateStrategy.tabs,
+                    options: UpdateStrategy.promptTabs,
                     selection: Bindable(state).strategy
                 )
                 Spacer(minLength: 0)
@@ -422,7 +422,7 @@ private struct AddInstructionField: View {
                 }
                 .accessibilityLabel("Add an instruction")
         }
-        .frame(minHeight: MonogroveMetrics.Review.projectRowHeight)
+        .frame(minHeight: MonogroveMetrics.Control.rowHeight)
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
     }
@@ -480,7 +480,7 @@ private struct PromptStarters: View {
                     } label: { label(starter) }
                     .buttonStyle(.plain)
                     .padding(.horizontal, -MonogroveMetrics.Layout.outset)
-                    .accessibilityLabel("\(starter.title), \(ReviewFormat.count(starter.packages.count, "package"))")
+                    .accessibilityLabel("\(starter.title), \(TextFormat.count(starter.packages.count, "package"))")
                 }
             }
         }
@@ -537,7 +537,13 @@ private extension PromptPackage {
     /// A security fix is rated by its advisory, anything else by the size of the jump.
     var glyph: (level: SeverityGlyphLevel, tone: Severity?) {
         if let drift = Severity(rawValue: severity) { return (drift.glyphLevel, nil) }
-        let level = AdvisoryLevel(severity)
-        return (level.glyphLevel, level.palette)
+        return (.alert, UpdateLevel(advisory: severity).tone)
     }
+}
+
+private extension UpdateStrategy {
+    /// How far to update, nearest first.
+    static let promptTabs: [(title: String, value: UpdateStrategy)] = [
+        ("Suggested", .suggested), ("Fix", .security), ("Range", .currentRange), ("Next", .nextMajor), ("Latest", .latest)
+    ]
 }

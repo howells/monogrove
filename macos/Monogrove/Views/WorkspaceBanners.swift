@@ -67,7 +67,7 @@ struct WorkspaceDiagnosticsBanner: View {
         } label: {
             let errorCount = snapshot.registryErrors + snapshot.advisoryErrors
             Label {
-                Text("\(ReviewFormat.count(errorCount, "package check")) failed")
+                Text("\(TextFormat.count(errorCount, "package check")) failed")
                     .foregroundStyle(theme.secondaryInk)
             } icon: {
                 Image(systemName: "exclamationmark.triangle")

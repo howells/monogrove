@@ -32,6 +32,7 @@ struct RootView: View {
             case .confirm(let plan):
                 UpdateConfirmationSheet(
                     plan: plan,
+                    projectCount: coordinator.projectCount(plan.projects),
                     confirmation: coordinator.confirmation,
                     cancel: coordinator.dismissConfirmation,
                     run: { Task { await coordinator.runConfirmedPlan() } }
@@ -54,6 +55,9 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         switch coordinator.workspace.phase {
+        // A rescan leaves what is there to read.
+        case .loading where coordinator.workspace.snapshot != nil:
+            WorkspaceView(coordinator: coordinator)
         case .launching, .loading:
             LoadingView(progress: coordinator.workspace.loadProgress)
         case .onboarding:
@@ -77,24 +81,35 @@ private struct TitlebarView: View {
         coordinator.workspace.phase == .loading
     }
 
+    private var showsWorkspace: Bool {
+        coordinator.workspace.phase == .ready || isLoading && coordinator.workspace.snapshot != nil
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            // Sits over the sidebar and ends on its trailing edge; the window
-            // buttons take the leading one.
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                viewPicker
-            }
-            .padding(.horizontal, MonogroveMetrics.Layout.edge)
-            .frame(width: MonogroveMetrics.Workspace.sidebarWidth)
-            Spacer()
-            if let message = coordinator.workspace.statusMessage {
-                Text(message)
-                    .font(.monogrove(size: 12))
-                    .foregroundStyle(theme.muted)
+            viewPicker
+            .padding(.leading, MonogroveMetrics.Workspace.windowButtonsWidth)
+            if showsWorkspace, let origin = coordinator.returnPoint {
+                Button(action: coordinator.goBack) {
+                    HStack(spacing: 4) {
+                        MonogroveIcon(name: "LucideChevronLeft", size: 14)
+                        Text(origin.title)
+                    }
+                    .font(MonogroveTypography.body)
+                    .foregroundStyle(theme.accentInk)
                     .lineLimit(1)
-                    .padding(.trailing, 8)
-                    .accessibilityLabel("Status: \(message)")
+                    .frame(minHeight: MonogroveMetrics.Control.standardHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, MonogroveMetrics.Layout.edge)
+                .accessibilityLabel("Back to \(origin.title)")
+            }
+            Spacer()
+            status
+            if showsWorkspace, coordinator.pane != .prompt {
+                ProjectScopePicker(coordinator: coordinator)
+                    .padding(.horizontal, MonogroveMetrics.Layout.outset)
             }
             if coordinator.workspace.phase != .onboarding {
                 Button {
@@ -128,16 +143,35 @@ private struct TitlebarView: View {
     }
 
     @ViewBuilder
+    private var status: some View {
+        if isLoading, showsWorkspace {
+            statusText(coordinator.workspace.loadProgress.map { "Scanning \($0.done) of \($0.total)" } ?? "Scanning")
+                .monospacedDigit()
+        } else if let message = coordinator.workspace.statusMessage {
+            statusText(message)
+        } else if coordinator.workspace.phase == .ready, let scannedAt = coordinator.workspace.scannedAt {
+            TimelineView(.periodic(from: scannedAt, by: 60)) { context in
+                statusText("Scanned \(TextFormat.elapsed(since: scannedAt, now: context.date))")
+            }
+        }
+    }
+
+    private func statusText(_ message: String) -> some View {
+        Text(message)
+            .font(MonogroveTypography.body)
+            .foregroundStyle(theme.muted)
+            .lineLimit(1)
+            .padding(.trailing, 8)
+            .accessibilityLabel("Status: \(message)")
+    }
+
+    @ViewBuilder
     private var viewPicker: some View {
-        if coordinator.workspace.phase == .ready {
+        if showsWorkspace {
             MonogroveTabs(
                 accessibilityLabel: "View",
-                options: (coordinator.isReviewAvailable ? [(title: "Review", value: WorkspacePane.review)] : [])
-                    + [(title: "Packages", value: .packages), (title: "Prompt", value: .prompt)],
-                selection: Binding(
-                    get: { coordinator.pane },
-                    set: { coordinator.chosenPane = $0 }
-                )
+                options: WorkspacePane.allCases.map { (title: $0.title, value: $0) },
+                selection: Binding(get: { coordinator.pane }, set: coordinator.choosePane)
             )
         }
     }
@@ -212,9 +246,8 @@ private struct FailureView: View {
 #Preview("Workspace") {
     let coordinator: AppCoordinator = {
         let coordinator = AppCoordinator(client: nil)
-        coordinator.workspace.snapshot = PreviewFixtures.workspace
+        coordinator.workspace.snapshot = PreviewFixtures.workspace()
         coordinator.workspace.phase = .ready
-        coordinator.selection.selectInitialPackage(from: PreviewFixtures.workspace.packages)
         return coordinator
     }()
     RootView(coordinator: coordinator)

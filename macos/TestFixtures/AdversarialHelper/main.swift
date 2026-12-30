@@ -67,6 +67,8 @@ func makeLargeSnapshotResult() -> Data {
         ]],
         "projects": [],
         "availableProjects": [],
+        "repositories": [],
+        "starredPackages": [],
         "projectFilter": [],
         "registryErrors": 0,
         "advisoryErrors": 0
@@ -120,6 +122,25 @@ func uiTarget(project: String, success: Bool? = nil) -> [String: Any] {
     return target
 }
 
+func uiRepositories(skipped: Bool = false) -> [[String: Any]] {
+    ["alpha", "beta"].map { project in
+        let update: [String: Any] = [
+            "package": "react",
+            "severity": "major",
+            "versions": [["from": "18.3.1", "to": "19.1.0"]],
+            "projects": [project]
+        ]
+        return [
+            "name": project,
+            "path": "/tmp/ui-workflow/\(project)",
+            "inGit": true,
+            "projects": [project],
+            "updates": skipped ? [] : [update],
+            "skipped": skipped ? [update] : []
+        ]
+    }
+}
+
 func uiSnapshot() -> [String: Any] {
     let projects: [[String: Any]] = ["alpha", "beta"].map { project in
         [
@@ -168,6 +189,8 @@ func uiSnapshot() -> [String: Any] {
         ]],
         "projects": projects,
         "availableProjects": listings,
+        "repositories": uiRepositories(),
+        "starredPackages": [],
         "projectFilter": [],
         "registryErrors": 0,
         "advisoryErrors": 0
@@ -177,7 +200,8 @@ func uiSnapshot() -> [String: Any] {
 func uiWorkflowResponse(for request: [String: Any]) -> Data {
     let id = request["id"] as! String
     let method = request["method"] as! String
-    let targets = [uiTarget(project: "alpha"), uiTarget(project: "beta")]
+    let params = request["params"] as? [String: Any] ?? [:]
+    let requested = params["projects"] as? [String] ?? []
     let result: Any
     switch method {
     case "bootstrap":
@@ -195,15 +219,22 @@ func uiWorkflowResponse(for request: [String: Any]) -> Data {
             "requestId": id,
             "payload": ["done": 2, "total": 2]
         ]) + encoded(["id": id, "result": uiSnapshot()])
-    case "dryRunUpdate", "dryRunProjectUpdateAll":
+    case "deferRelease":
+        result = ["repositories": uiRepositories(skipped: params["deferred"] as? Bool == true)]
+    case "dryRunUpdate":
+        let missing = ProcessInfo.processInfo.environment["UI_MISSING_MANAGER"]
+        let targets = requested.map { project in
+            uiTarget(project: project).merging(project == missing ? ["missingPackageManager": "yarn"] : [:]) { $1 }
+        }
         result = [
             "planId": "ui-reviewed-plan",
             "package": "react",
-            "strategy": "currentRange",
-            "count": 2,
+            "strategy": "latest",
+            "selection": requested,
+            "count": targets.count,
             "projects": targets
         ]
-    case "runUpdate", "runProjectUpdateAll":
+    case "runUpdate":
         let completed = [uiTarget(project: "alpha", success: true), uiTarget(project: "beta", success: true)]
         if let marker = ProcessInfo.processInfo.environment["UI_MUTATION_MARKER"] {
             try? Data("executed\n".utf8).write(
@@ -295,6 +326,8 @@ while let line = readLine() {
         write(progressBurstResponse(for: request))
     case "prompt":
         write(promptResponse(for: request))
+    case "failing":
+        write(encoded(["id": request["id"] as! String, "error": ["code": "desktop/failed", "message": "Couldn't save that."]]))
     case "ui-workflow":
         write(uiWorkflowResponse(for: request))
     case "oversized":

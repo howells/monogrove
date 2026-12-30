@@ -88,6 +88,20 @@ func (s *fakeService) MarkRepository(_ context.Context, path string, mark config
 	return path, nil
 }
 
+func (s *fakeService) DeferRelease(_ context.Context, name, version string, _ []string, _ bool) error {
+	s.marks = append(s.marks, name+" "+version)
+	return nil
+}
+
+func (s *fakeService) Repositories(context.Context) ([]desktop.Repository, []string, error) {
+	repository := desktop.Repository{Name: "web"}
+	for _, skipped := range s.marks {
+		name, _, _ := strings.Cut(skipped, " ")
+		repository.Skipped = append(repository.Skipped, desktop.RepositoryUpdate{Package: name})
+	}
+	return []desktop.Repository{repository}, nil, nil
+}
+
 func (s *fakeService) DryRunUpdate(context.Context, desktop.UpdateRequest) (*desktop.UpdatePlan, error) {
 	s.mu.Lock()
 	s.dryRunCalls++
@@ -1047,6 +1061,27 @@ func TestAReviewRequestCanBeCancelledWhileAScanRuns(t *testing.T) {
 	}
 	close(service.loadRelease)
 	<-loaded
+}
+
+func TestSkippingAReleaseReturnsWhatIsLeftToUpdate(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	service := &fakeService{root: root}
+	host := New("dev",
+		WithConfig(func() (*config.Config, error) { return &config.Config{RootPath: root}, nil }, func(*config.Config) error { return nil }, nil),
+		WithServiceFactory(func(string) Service { return service }),
+	)
+	result, err := host.Handle(context.Background(), desktopprotocol.Request{
+		Method: desktopprotocol.MethodDeferRelease,
+		Params: desktopprotocol.DeferReleaseParams{Package: "react", Version: "19.0.0", Projects: []string{"web"}, Deferred: true},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(result)
+	if err != nil || !strings.Contains(string(body), `"skipped":[{"package":"react"`) {
+		t.Errorf("%s, %v", body, err)
+	}
 }
 
 func TestStarsAreSavedWhileAScanRuns(t *testing.T) {

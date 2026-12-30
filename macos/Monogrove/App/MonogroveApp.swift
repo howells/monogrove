@@ -68,6 +68,14 @@ struct MonogroveCommands: Commands {
                 Task { await coordinator.installCLI() }
             }
         }
+        CommandGroup(before: .toolbar) {
+            ForEach(Array(WorkspacePane.allCases.enumerated()), id: \.element) { index, pane in
+                Button(pane.title) { coordinator.choosePane(pane) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+            }
+            .disabled(coordinator.workspace.phase != .ready)
+            Divider()
+        }
         CommandMenu("Projects") {
             Button("Choose Projects Folder…") {
                 Task { await coordinator.chooseRoot() }

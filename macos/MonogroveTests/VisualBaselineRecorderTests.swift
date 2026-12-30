@@ -19,28 +19,53 @@ final class VisualBaselineRecorderTests: XCTestCase {
 
         for width in [1_280, 1_040] {
             for appearance in [ColorScheme.light, .dark] {
-                for fixture in [
-                    "onboarding", "loading", "workspace", "review", "prompt", "prompt-empty", "plan", "progress", "result", "error"
-                ] {
-                    let image = render(fixture: fixture, width: width, appearance: appearance)
-                    guard let data = image.pngData else {
-                        return XCTFail("Could not encode \(fixture) at \(width)")
+                let appearanceName = appearance == .dark ? "dark" : "light"
+                let windows = [
+                    "onboarding", "loading", "rescanning", "projects", "projects-open", "projects-unstarred",
+                    "package-starred", "package-vulnerable", "package-installed", "package-skipped",
+                    "planning", "plan", "blocked", "progress", "result", "failed", "error", "prompt", "prompt-empty"
+                ].map { (name: "\($0)-\(width)-\(appearanceName)", window: window(fixture: $0, width: width, appearance: appearance)) }
+                    + [(name: "confirm-\(width)-\(appearanceName)", window: confirmation(appearance))]
+                // Controls settle into the appearance over the next main-loop turns,
+                // every window at once.
+                RunLoop.main.run(until: Date().addingTimeInterval(1))
+                for (name, window) in windows {
+                    guard let data = capture(window)?.representation(using: .png, properties: [:]) else {
+                        return XCTFail("Could not render \(name)")
                     }
-                    let appearanceName = appearance == .dark ? "dark" : "light"
-                    try data.write(
-                        to: output.appending(path: "\(fixture)-\(width)-\(appearanceName).png"),
-                        options: .atomic
-                    )
+                    try data.write(to: output.appending(path: "\(name).png"), options: .atomic)
+                    window.contentView = nil
                 }
             }
         }
     }
 
-    private func render(
+    /// Sheets can't be captured with their window, so this one is drawn alone.
+    private func confirmation(_ appearance: ColorScheme) -> NSWindow {
+        let state = UpdateConfirmationState(seconds: 0)
+        state.start()
+        state.acknowledged = true
+        let hosting = NSHostingView(
+            rootView: UpdateConfirmationSheet(
+                plan: PreviewFixtures.updatePlan, projectCount: PreviewFixtures.updatePlan.projects.count,
+                confirmation: state, cancel: {}, run: {}
+            )
+            .environment(MonogroveTheme())
+            .environment(\.colorScheme, appearance)
+        )
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+        window.contentView = hosting
+        window.isReleasedWhenClosed = false
+        hosting.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    private func window(
         fixture: String,
         width: Int,
         appearance: ColorScheme
-    ) -> NSImage {
+    ) -> NSWindow {
         let coordinator = AppCoordinator(client: nil)
         XCTAssertTrue(
             coordinator.prepareUITestFixtureIfRequested(
@@ -67,37 +92,18 @@ final class VisualBaselineRecorderTests: XCTestCase {
         window.titleVisibility = .hidden
         window.contentView = hosting
         window.setFrame(NSRect(x: 0, y: 0, width: width, height: 820), display: false)
+        window.isReleasedWhenClosed = false
         hosting.layoutSubtreeIfNeeded()
-        // NSSplitView applies its deterministic 45/55 initial position over the
-        // next main-loop turns, and controls settle into the appearance after
-        // that. A second covers both, so the image is the first settled frame.
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        hosting.layoutSubtreeIfNeeded()
+        return window
+    }
 
+    private func capture(_ window: NSWindow) -> NSBitmapImageRep? {
+        window.contentView?.layoutSubtreeIfNeeded()
         // The frame view includes the title bar and its window buttons.
-        guard let frame = hosting.superview,
-              let representation = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
-            XCTFail("Could not allocate baseline bitmap")
-            return NSImage(size: hosting.bounds.size)
-        }
+        guard let frame = window.contentView?.superview,
+              let representation = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { return nil }
         frame.cacheDisplay(in: frame.bounds, to: representation)
-        let image = NSImage(size: frame.bounds.size)
-        image.addRepresentation(representation)
-        window.contentView = nil
-        return image
+        return representation
     }
 }
 #endif
-
-private extension NSImage {
-    var pngData: Data? {
-        guard let tiffRepresentation,
-              let representation = NSBitmapImageRep(data: tiffRepresentation) else {
-            return nil
-        }
-        return representation.representation(
-            using: NSBitmapImageRep.FileType.png,
-            properties: [:]
-        )
-    }
-}

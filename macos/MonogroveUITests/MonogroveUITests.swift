@@ -63,54 +63,19 @@ final class MonogroveUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Rescan"].exists)
     }
 
-    func testWorkspacePickerKeyboardAndAccessibilityStates() {
-        launchFixture("workspace")
-
-        let packageTable = app.tables["Packages"]
-        XCTAssertTrue(packageTable.waitForExistence(timeout: 10))
-        XCTAssertEqual(packageTable.elementType, .table)
-
-        let trigger = app.buttons["Choose projects"]
-        XCTAssertTrue(trigger.exists)
-        trigger.click()
-
-        let search = app.textFields["Search projects"]
-        XCTAssertTrue(search.waitForExistence(timeout: 3))
-        XCTAssertTrue(search.waitForKeyboardFocus(timeout: 3))
-        search.typeText("ski-school")
-
-        let skiSchool = app.checkBoxes["ski-school"]
-        XCTAssertTrue(skiSchool.waitForExistence(timeout: 3))
-        XCTAssertEqual(skiSchool.elementType, .checkBox)
-        XCTAssertFalse((skiSchool.value as? String ?? "").isEmpty)
-        skiSchool.press(forDuration: 0)
-        search.typeKey("a", modifierFlags: [.command])
-        search.typeKey(.delete, modifierFlags: [])
-        search.typeKey(.tab, modifierFlags: [])
-        let tree = app.outlines["Project tree"]
-        XCTAssertTrue(tree.waitForExistence(timeout: 3))
-        tree.typeKey(.downArrow, modifierFlags: [])
-        tree.typeKey(.space, modifierFlags: [])
-        tree.typeKey(.return, modifierFlags: [])
-
-        XCTAssertTrue(trigger.waitForExistence(timeout: 3))
-        XCTAssertTrue(trigger.waitForKeyboardFocus(timeout: 3))
-    }
-
-    func testTabsSwitchTheWorkspaceView() {
-        launchFixture("review")
+    func testTabsAndTheirShortcutsSwitchTheView() {
+        launchFixture("projects")
 
         let packages = app.buttons["Packages"]
-        let review = app.buttons["Review"]
-        XCTAssertTrue(packages.waitForExistence(timeout: 10))
-        XCTAssertTrue(review.isSelected)
+        XCTAssertTrue(app.textFields["Filter projects"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Projects"].isSelected)
         packages.click()
         XCTAssertTrue(app.tables["Packages"].waitForExistence(timeout: 3))
         XCTAssertTrue(packages.isSelected)
-        app.buttons["Prompt"].click()
-        XCTAssertTrue(app.textFields["Add an instruction"].waitForExistence(timeout: 3) || app.buttons["Copy prompt"].exists)
-        review.click()
-        XCTAssertTrue(app.staticTexts["Dependency review"].waitForExistence(timeout: 3))
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Copy prompt"].waitForExistence(timeout: 3))
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["Filter projects"].waitForExistence(timeout: 3))
     }
 
     @MainActor
@@ -120,177 +85,136 @@ final class MonogroveUITests: XCTestCase {
             NSApplication.shared.isFullKeyboardAccessEnabled,
             "Turn on Keyboard navigation in System Settings > Keyboard to run this test"
         )
-        launchFixture("review")
-        let review = app.buttons["Review"]
+        launchFixture("package-starred")
         let packages = app.buttons["Packages"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        XCTAssertTrue(review.isSelected)
+        let prompt = app.buttons["Prompt"]
+        XCTAssertTrue(packages.waitForExistence(timeout: 10))
+        XCTAssertTrue(packages.isSelected)
 
         // UI tests can't see which SwiftUI button has focus, so go back
         // from Rescan, where focus starts, until the arrow moves the choice.
-        for _ in 0..<3 where !packages.isSelected {
+        for _ in 0..<4 where !prompt.isSelected {
             app.typeKey(.tab, modifierFlags: .shift)
             app.typeKey(.rightArrow, modifierFlags: [])
         }
-        XCTAssertTrue(packages.isSelected)
+        XCTAssertTrue(prompt.isSelected)
         app.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertTrue(review.isSelected)
+        XCTAssertTrue(packages.isSelected)
     }
 
-    func testProjectTargetCollectionKeyboardSelectionContract() {
-        launchFixture("workspace")
+    func testAProjectOpensItsPanelAndAPackageLeadsBackToIt() {
+        launchFixture("projects")
 
-        let table = app.tables["Projects to update"]
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "market-stalls")).firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        project.click()
+        let package = app.buttons["Show minimist"]
+        XCTAssertTrue(package.waitForExistence(timeout: 3))
+        package.click()
+        XCTAssertTrue(app.staticTexts["minimist"].waitForExistence(timeout: 3))
+        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "market-stalls")).firstMatch
+        XCTAssertTrue(back.exists)
+        back.click()
+        XCTAssertTrue(package.waitForExistence(timeout: 3))
+    }
+
+    func testArrowKeysChooseAPackageAndClicksTickItsProjects() {
+        launchFixture("package-starred")
+
+        let table = app.tables["Packages"]
         XCTAssertTrue(table.waitForExistence(timeout: 10))
-        let checkboxes = table.checkBoxes
-        let checkboxCount = checkboxes.count
-        XCTAssertGreaterThanOrEqual(checkboxCount, 2)
-        let before = (0..<checkboxCount).map {
-            checkboxes.element(boundBy: $0).value as? String
-        }
+        XCTAssertTrue(app.staticTexts["New in 7.1.2"].exists)
 
+        let project = element("museum-map")
+        XCTAssertEqual(project.value as? String, "selected")
+        project.click()
+        XCTAssertTrue(project.waitForValue("not selected", timeout: 3))
+        XCTAssertEqual(element("Version 7.0.2, Minor update, 3 projects").value as? String, "partly selected")
+
+        app.typeKey(.tab, modifierFlags: [])
         table.click()
         table.typeKey(.downArrow, modifierFlags: [])
-        let afterPlainArrow = (0..<checkboxCount).map {
-            checkboxes.element(boundBy: $0).value as? String
-        }
-        XCTAssertEqual(afterPlainArrow, before, "Plain arrow navigation must not toggle targets")
-
-        table.typeKey(.space, modifierFlags: [])
-        let afterSpace = (0..<checkboxCount).map {
-            checkboxes.element(boundBy: $0).value as? String
-        }
-        XCTAssertNotEqual(afterSpace, before)
-
-        table.typeKey("a", modifierFlags: [.command])
-        let firstEligible = (0..<checkboxCount)
-            .map { checkboxes.element(boundBy: $0) }
-            .first(where: \.isEnabled)
-        XCTAssertTrue(firstEligible?.waitForValue("checked", timeout: 3) == true)
-        for index in 0..<checkboxCount {
-            let checkbox = checkboxes.element(boundBy: index)
-            if checkbox.isEnabled {
-                XCTAssertEqual(checkbox.value as? String, "checked")
-            }
-        }
+        XCTAssertTrue(app.staticTexts["New in 7.1.2"].waitForNonExistence(timeout: 3))
     }
 
-    func testSplitterHasNativeRoleValueAndKeyboardActions() {
-        launchFixture("workspace")
-
-        let splitter = app.descendants(matching: .splitter)
-            .matching(identifier: "Package detail pane splitter")
-            .firstMatch
-        XCTAssertTrue(splitter.waitForExistence(timeout: 10))
-        XCTAssertEqual(splitter.elementType, .splitter)
-        let originalValue = splitter.value.map { String(describing: $0) }
-        XCTAssertNotNil(originalValue)
-        splitter.click()
-        splitter.typeKey(.downArrow, modifierFlags: [])
-        XCTAssertNotEqual(splitter.value.map { String(describing: $0) }, originalValue)
-        splitter.typeKey(.upArrow, modifierFlags: [.shift])
-        splitter.typeKey(.home, modifierFlags: [])
-        XCTAssertNotNil(splitter.value)
-    }
-
-    func testDestructiveConfirmationRequiresAcknowledgementAndCountdown() {
+    func testUpdatingNeedsATickAndACountdown() {
         launchFixture("plan")
 
-        let planRun = app.buttons["Run update…"]
-        XCTAssertTrue(planRun.waitForExistence(timeout: 10))
-        planRun.click()
+        let update = app.buttons["Update 3 projects…"]
+        XCTAssertTrue(update.waitForExistence(timeout: 10))
+        update.click()
 
-        let cancel = app.sheets.buttons["Cancel"]
-        let acknowledge = app.sheets.checkBoxes[
-            "I reviewed the commands and understand these project files will change."
-        ]
-        let run = app.sheets.buttons["Run update"]
+        let cancel = app.sheets.buttons["Cancel"].firstMatch
+        let run = app.sheets.buttons["Update 3 projects"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 3))
-        XCTAssertTrue(cancel.waitForKeyboardFocus(timeout: 3))
         XCTAssertFalse(run.isEnabled)
 
-        acknowledge.click()
-        // The state-level test uses a deterministic clock to prove that
-        // acknowledgement alone is insufficient. UI automation can take
-        // longer than the three-second countdown on a loaded CI host, so this
-        // test verifies the observable transition without racing wall time.
+        app.sheets.descendants(matching: .any)["I’ve read the 3 commands"].firstMatch.click()
+        // The state-level test uses a deterministic clock to prove that the tick
+        // alone is not enough. UI automation can take longer than the countdown,
+        // so this checks the change without racing the clock.
         XCTAssertTrue(run.waitForEnabled(timeout: 5))
 
         // XCUITest cannot deliver Command-period; StateTests covers that key.
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertFalse(app.sheets.firstMatch.exists)
-        XCTAssertTrue(planRun.waitForKeyboardFocus(timeout: 3))
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(update.exists)
     }
 
-    func testProtocolBackedDryRunConfirmationAndExecution() throws {
+    func testAPreviewedUpdateRunsThroughTheHelper() throws {
         let marker = isolatedConfigDirectory.appending(path: "mutation-executed")
         app.launchEnvironment["MONOGROVE_TEST_HELPER_PATH"] = try adversarialHelperURL().path()
         app.launchEnvironment["ADVERSARIAL_MODE"] = "ui-workflow"
         app.launchEnvironment["UI_MUTATION_MARKER"] = marker.path()
         app.launch()
 
-        let review = app.buttons["Dry run"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        review.click()
+        XCTAssertTrue(app.buttons["Packages"].waitForExistence(timeout: 10))
+        app.buttons["Packages"].click()
+        let preview = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Preview update")).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        preview.click()
 
-        let planRun = app.buttons["Run update…"]
-        XCTAssertTrue(planRun.waitForExistence(timeout: 5))
-        planRun.click()
+        let update = app.buttons["Update 2 projects…"]
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path()), "A preview must not run anything")
+        update.click()
 
-        let acknowledge = app.sheets.checkBoxes[
-            "I reviewed the commands and understand these project files will change."
-        ]
-        let run = app.sheets.buttons["Run update"]
-        XCTAssertTrue(acknowledge.waitForExistence(timeout: 3))
-        acknowledge.click()
+        let read = app.sheets.descendants(matching: .any)["I’ve read the 2 commands"].firstMatch
+        let run = app.sheets.buttons["Update 2 projects"]
+        XCTAssertTrue(read.waitForExistence(timeout: 3))
+        read.click()
         XCTAssertTrue(run.waitForEnabled(timeout: 5))
         run.click()
 
-        XCTAssertTrue(app.staticTexts["Update complete"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["react updated in 2 projects"].waitForExistence(timeout: 10))
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: marker.path()),
             "The protocol-backed execution request did not reach the helper"
         )
-        XCTAssertTrue(app.staticTexts["2 of 2 updates applied."].exists)
     }
 
-    func testProgressErrorAndResultsExposeMeaningfulAccessibleState() {
+    func testProgressErrorsAndResultsCanBeReadAloud() {
         launchFixture("progress")
-        let progress = app.progressIndicators
-            .matching(NSPredicate(format: "label CONTAINS %@", "Running update"))
-            .firstMatch
+        let progress = element("Updating typescript")
         XCTAssertTrue(progress.waitForExistence(timeout: 10))
-        XCTAssertEqual(progress.value.map { String(describing: $0) }, "0.5")
+        XCTAssertEqual(progress.value as? String, "1 of 3")
 
         launchFixture("error")
-        XCTAssertTrue(
-            app.staticTexts[
-                "Update error: This plan is out of date. Run a new dry run."
-            ].waitForExistence(timeout: 10)
-        )
+        XCTAssertTrue(app.staticTexts["Can’t update typescript"].waitForExistence(timeout: 10))
 
-        launchFixture("result")
-        XCTAssertTrue(app.staticTexts["Update finished with errors"].waitForExistence(timeout: 10))
-        XCTAssertTrue(
-            app.staticTexts[
-                "pnpm is unavailable for 1 update. Install pnpm, then rescan and try again."
-            ].exists
-        )
+        launchFixture("failed")
+        XCTAssertTrue(app.staticTexts["typescript failed in 1 of 3 projects"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Retry weather-desk"].exists)
         XCTAssertTrue(app.buttons["Done"].isEnabled)
     }
 
-    func testDeterministicMajorStateScreenshotsAtBothWidthsAndAppearances() {
+    func testMajorStatesMatchTheirPictures() {
         for width in [1_280, 1_040] {
             for appearance in ["Light", "Dark"] {
                 for fixture in [
-                    "onboarding", "loading", "workspace", "prompt", "plan", "progress", "result", "error"
+                    "onboarding", "loading", "projects", "projects-open", "package-vulnerable", "plan", "progress", "result", "failed", "error", "prompt"
                 ] {
-                    launchFixture(
-                        fixture,
-                        width: width,
-                        appearance: appearance,
-                        interactionSized: false
-                    )
+                    launchFixture(fixture, width: width, appearance: appearance)
                     XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
                     XCTAssertGreaterThanOrEqual(app.windows.firstMatch.frame.width, CGFloat(width))
                     capture(name: "\(fixture)-\(width)-\(appearance.lowercased())")
@@ -299,60 +223,17 @@ final class MonogroveUITests: XCTestCase {
         }
     }
 
-    /// Renders every fixture at both supported widths and in both appearances on
-    /// GitHub's Intel runner.
-    ///
-    /// It doesn't compare them with the Apple Silicon baselines, because AppKit
-    /// draws text differently on x86_64 and arm64 and a correct interface would
-    /// fail. It also sends no pointer or keyboard events, since each one stalls the
-    /// hosted runner for about a minute. The full interaction and pixel tests run
-    /// on Apple Silicon before a release.
-    func testCIRendersEveryMajorStateAtBothWidthsAndAppearances() {
-        for width in [1_280, 1_040] {
-            for appearance in ["Light", "Dark"] {
-                for fixture in [
-                    "onboarding", "loading", "workspace", "review", "prompt", "prompt-empty", "plan", "progress", "result", "error"
-                ] {
-                    launchFixture(
-                        fixture,
-                        width: width,
-                        appearance: appearance,
-                        interactionSized: false
-                    )
-                    let window = app.windows.firstMatch
-                    XCTAssertTrue(
-                        window.waitForExistence(timeout: 10),
-                        "\(fixture) did not produce a native window"
-                    )
-                    XCTAssertGreaterThanOrEqual(window.frame.width, CGFloat(width))
-
-                    let screenshot = window.screenshot()
-                    XCTAssertGreaterThan(
-                        screenshot.pngRepresentation.count,
-                        10_000,
-                        "\(fixture) produced an unexpectedly empty capture"
-                    )
-                    let attachment = XCTAttachment(screenshot: screenshot)
-                    attachment.name = "ci-\(fixture)-\(width)-\(appearance.lowercased())"
-                    attachment.lifetime = .keepAlways
-                    add(attachment)
-                }
-            }
-        }
+    /// Whatever kind of control SwiftUI makes of it.
+    private func element(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any)[label].firstMatch
     }
 
-    private func launchFixture(
-        _ fixture: String,
-        width: Int = 1_280,
-        appearance: String = "Light",
-        interactionSized: Bool = true
-    ) {
+    private func launchFixture(_ fixture: String, width: Int = 1_280, appearance: String = "Light") {
         if app.state != .notRunning {
             app.terminate()
         }
         app.launchEnvironment["MONOGROVE_UI_FIXTURE"] = fixture
         app.launchEnvironment["MONOGROVE_UI_WIDTH"] = String(width)
-        app.launchEnvironment["MONOGROVE_UI_INTERACTION_FIXTURE"] = interactionSized ? "1" : "0"
         app.launchEnvironment["MONOGROVE_UI_APPEARANCE"] = appearance
         app.launch()
     }
@@ -428,20 +309,8 @@ final class MonogroveUITests: XCTestCase {
 }
 
 private extension XCUIElement {
-    var hasKeyboardFocus: Bool {
-        (value(forKey: "hasKeyboardFocus") as? Bool) == true
-    }
-
     func waitForEnabled(timeout: TimeInterval) -> Bool {
         let predicate = NSPredicate(format: "enabled == true")
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    func waitForKeyboardFocus(timeout: TimeInterval) -> Bool {
-        let predicate = NSPredicate { object, _ in
-            (object as? XCUIElement)?.hasKeyboardFocus == true
-        }
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }

@@ -58,45 +58,20 @@ final class PerformanceTests: XCTestCase {
         let snapshot = try makeLargeSnapshot(packageCount: 2_500, advisorySummaryBytes: 8)
         let coordinator = AppCoordinator(client: nil)
         coordinator.workspace.snapshot = snapshot
-        coordinator.selection.showOnlyOutdated = false
         var samples: [TimeInterval] = []
 
         for index in 0..<100 {
             let expected = String(format: "package-%05d", (index * 23) % 2_500)
             let started = CFAbsoluteTimeGetCurrent()
-            coordinator.setPackageSearch(expected)
-            let matches = coordinator.filteredPackages
-            coordinator.selectPackage(matches.first?.id)
+            coordinator.packages.search = expected
+            let matches = coordinator.packageOverview?.names ?? []
+            matches.first.map(coordinator.selectPackage)
+            let page = coordinator.packagePage
             samples.append(CFAbsoluteTimeGetCurrent() - started)
-            XCTAssertEqual(matches.map(\.name), [expected])
+            XCTAssertEqual(matches, [expected])
+            XCTAssertEqual(page?.name, expected)
         }
 
-        samples.sort()
-        let p95 = samples[min(Int(Double(samples.count) * 0.95), samples.count - 1)]
-        XCTAssertLessThan(p95, 0.05)
-    }
-
-    func testTenThousandProjectPickerSearchesStayBelowFiftyMillisecondsP95() {
-        let projects = (0..<10_000).map { index in
-            let root = "/workspace/mono-\(index / 20)"
-            return ProjectListing(
-                name: String(format: "mono-%04d/apps/project-%05d", index / 20, index),
-                path: "\(root)/apps/project-\(index)",
-                packageManager: "pnpm",
-                monorepoRoot: root,
-                isMonorepoRoot: false,
-                group: "Sites"
-            )
-        }
-        let searchIndex = ProjectPickerSearchIndex(projects: projects)
-        var samples: [TimeInterval] = []
-        for index in 0..<100 {
-            let query = String(format: "project-%05d", index * 97)
-            let started = CFAbsoluteTimeGetCurrent()
-            let matches = searchIndex.filter(query: query)
-            samples.append(CFAbsoluteTimeGetCurrent() - started)
-            XCTAssertFalse(matches.isEmpty)
-        }
         samples.sort()
         let p95 = samples[min(Int(Double(samples.count) * 0.95), samples.count - 1)]
         XCTAssertLessThan(p95, 0.05)
@@ -106,8 +81,8 @@ final class PerformanceTests: XCTestCase {
         let snapshot = try makeLargeSnapshot(packageCount: 2_500, advisorySummaryBytes: 8)
         let hostingView = NSHostingView(
             rootView: PackageTableView(
-                packages: snapshot.packages,
-                selectedID: .constant(snapshot.packages.first?.id)
+                sections: PackageOverview(snapshot: snapshot, scope: .all).sections,
+                selected: "package-00000", select: { _ in }
             )
         )
         hostingView.frame = NSRect(x: 0, y: 0, width: 280, height: 700)
@@ -120,7 +95,7 @@ final class PerformanceTests: XCTestCase {
         let firstRow = table.view(atColumn: 0, row: 0, makeIfNecessary: true)
         let elapsed = CFAbsoluteTimeGetCurrent() - started
 
-        XCTAssertEqual(table.numberOfRows, 2_500)
+        XCTAssertEqual(table.numberOfRows, 2_501, "one heading and every package")
         XCTAssertNotNil(firstRow)
         XCTAssertLessThan(elapsed, 0.2)
     }
@@ -129,6 +104,7 @@ final class PerformanceTests: XCTestCase {
         let snapshot = try makeLargeSnapshot(packageCount: 2_500, advisorySummaryBytes: 8)
         let coordinator = AppCoordinator(client: nil)
         coordinator.workspace.phase = .loading
+        coordinator.choosePane(.packages)
         let hostingView = NSHostingView(
             rootView: RootView(coordinator: coordinator)
                 .environment(MonogroveTheme())
@@ -139,8 +115,7 @@ final class PerformanceTests: XCTestCase {
         let publicationStarted = CFAbsoluteTimeGetCurrent()
         coordinator.workspace.snapshot = snapshot
         coordinator.workspace.phase = .ready
-        coordinator.selection.showOnlyOutdated = false
-        _ = coordinator.selection.selectInitialPackage(from: snapshot.packages)
+        coordinator.selectPackage("package-00000")
         let publicationElapsed = CFAbsoluteTimeGetCurrent() - publicationStarted
         XCTAssertLessThan(publicationElapsed, 0.016)
 
@@ -154,7 +129,7 @@ final class PerformanceTests: XCTestCase {
         } while (packageTable?.numberOfRows ?? 0) == 0
             && CFAbsoluteTimeGetCurrent() < deadline
 
-        XCTAssertEqual(packageTable?.numberOfRows, 2_500)
+        XCTAssertEqual(packageTable?.numberOfRows, 2_501)
         XCTAssertNotNil(packageTable?.view(atColumn: 0, row: 0, makeIfNecessary: true))
         XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - visibleStarted, 0.2)
     }
@@ -287,6 +262,18 @@ final class PerformanceTests: XCTestCase {
             "packages": packages,
             "projects": [],
             "availableProjects": [],
+            "repositories": ["alpha", "beta"].map { project in
+                [
+                    "name": project, "path": "/Users/example/Sites/\(project)", "inGit": true, "projects": [project],
+                    "updates": (0..<packageCount).map { index in
+                        [
+                            "package": String(format: "package-%05d", index), "severity": "major",
+                            "versions": [["from": "1.0.0", "to": "2.0.0"]], "projects": [project]
+                        ] as [String: Any]
+                    }
+                ] as [String: Any]
+            },
+            "starredPackages": [],
             "projectFilter": [],
             "registryErrors": 0,
             "advisoryErrors": 0

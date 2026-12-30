@@ -7,6 +7,8 @@ enum DesktopMethod: String, Codable, Sendable {
     case writePrompt
     case deferRelease
     case setAdvisoryPermission
+    case starPackage
+    case markProject
     case dryRunUpdate
     case dryRunProjectUpdateAll
     case runUpdate
@@ -338,6 +340,8 @@ enum UpdateStrategy: String, Codable, CaseIterable, Sendable {
     case security
     case nextMajor
     case latest
+    /// A vulnerable package's fixed version, or the latest. Only for prompts.
+    case suggested
 }
 
 struct UpdateRequest: Codable, Sendable {
@@ -364,12 +368,20 @@ struct EmptyParams: Codable, Sendable {}
 
 struct AdvisoryPermissionParams: Codable, Sendable { let package: String; let allowed: Bool }
 
+struct StarPackageParams: Codable, Sendable { let package: String; let starred: Bool }
+
+/// `mark` is empty to remove one.
+struct MarkProjectParams: Codable, Sendable { let path: String; let mark: String }
+
 struct DeferReleaseParams: Codable, Sendable {
     let package: String
     let version: String
     let projects: [String]
     let deferred: Bool
 }
+
+/// Every project's updates, now that a version is or isn't skipped.
+struct DeferReleaseResponse: Codable, Equatable, Sendable { let repositories: [Repository] }
 
 struct PromptRequest: Codable, Equatable, Sendable {
     let task: PromptTask

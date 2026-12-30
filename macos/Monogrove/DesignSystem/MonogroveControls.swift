@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The two button treatments used outside the calibrated package header:
-/// a filled blue primary action and a bordered surface action, both at the
-/// 28-point standard control height.
+/// The two button treatments: a filled blue primary action and a
+/// bordered surface action, both at the 28-point standard control height.
 struct MonogroveButtonStyle: ButtonStyle {
     enum Kind {
         case primary
@@ -39,63 +38,6 @@ private struct MonogroveButtonBody: View {
             }
             .contentShape(shape)
             .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-    }
-}
-
-/// How many projects a primary action covers. Set in the label's own line, so
-/// the button keeps equal padding on both sides.
-struct MonogroveButtonCount: View {
-    @Environment(MonogroveTheme.self) private var theme
-
-    let count: Int
-
-    var body: some View {
-        Text("\(count)")
-            .monospacedDigit()
-            .foregroundStyle(theme.onAccent.opacity(0.8))
-    }
-}
-
-/// A choice that fills when it is on. The fill
-/// reaches `Layout.outset` past the label, so place it with
-/// `selectableOutset` to keep the label itself on the shared edge.
-struct SelectableButtonStyle: ButtonStyle {
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        SelectableButtonBody(configuration: configuration, isSelected: isSelected)
-    }
-}
-
-private struct SelectableButtonBody: View {
-    @Environment(MonogroveTheme.self) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-
-    let configuration: ButtonStyleConfiguration
-    let isSelected: Bool
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius)
-        configuration.label
-            .font(MonogroveTypography.compact)
-            .foregroundStyle(isSelected ? theme.ink : theme.muted)
-            .lineLimit(1)
-            .padding(.horizontal, MonogroveMetrics.Layout.outset)
-            .frame(height: MonogroveMetrics.Control.compactHeight)
-            .background(isSelected ? theme.selection : .clear, in: shape)
-            .monogroveHoverSurface(
-                cornerRadius: MonogroveMetrics.Control.standardRadius,
-                isEnabled: isEnabled && !isSelected
-            )
-            .contentShape(shape)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-    }
-}
-
-extension View {
-    /// Lets a selectable button's fill hang past the pane edge its label sits on.
-    func selectableOutset(_ edges: Edge.Set) -> some View {
-        padding(edges, -MonogroveMetrics.Layout.outset)
     }
 }
 
@@ -181,6 +123,7 @@ struct QuietMenu<Value: Hashable>: View {
     let accessibilityLabel: String
     let options: [(title: String, value: Value)]
     @Binding var selection: Value
+    var counts: [Value: Int] = [:]
     /// Sets the first option apart, when it means "no filter".
     var dividesFirst = false
 
@@ -190,7 +133,7 @@ struct QuietMenu<Value: Hashable>: View {
         Menu {
             Picker(accessibilityLabel, selection: $selection) {
                 ForEach(options, id: \.value) { option in
-                    Text(option.title).tag(option.value)
+                    Text(option.title).badge(counts[option.value] ?? 0).tag(option.value)
                     if dividesFirst, option.value == options.first?.value { Divider() }
                 }
             }
@@ -214,27 +157,6 @@ struct QuietMenu<Value: Hashable>: View {
         .fixedSize()
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(title)
-    }
-}
-
-/// A small sentence-case tag for a row's state, such as "Deferred". Always
-/// neutral: colour in lists is reserved for the severity glyph.
-struct MonogroveChip: View {
-    @Environment(MonogroveTheme.self) private var theme
-
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(.monogrove(size: 10.5))
-            .foregroundStyle(theme.muted)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(
-                theme.secondarySurface,
-                in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.selectedSegmentRadius)
-            )
-            .fixedSize()
     }
 }
 

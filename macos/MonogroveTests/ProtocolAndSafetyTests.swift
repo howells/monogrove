@@ -12,13 +12,13 @@ final class ProtocolAndSafetyTests: XCTestCase {
             .appending(path: "contracts/desktop-v1")
 
         let requestLines = try lines(in: directory.appending(path: "requests.ndjson"))
-        XCTAssertEqual(requestLines.count, 12)
+        XCTAssertEqual(requestLines.count, 14)
         for line in requestLines {
             _ = try JSONDecoder().decode(ProtocolRequest.self, from: line)
         }
 
         let responseLines = try lines(in: directory.appending(path: "responses.ndjson"))
-        XCTAssertEqual(responseLines.count, 12)
+        XCTAssertEqual(responseLines.count, 14)
         try assertTypedResponse(responseLines[0], as: BootstrapResponse.self)
         try assertTypedResponse(responseLines[1], as: SetRootResponse.self)
         try assertTypedResponse(responseLines[2], as: Snapshot.self)
@@ -39,6 +39,8 @@ final class ProtocolAndSafetyTests: XCTestCase {
             return XCTFail("Expected the typed stale-plan failure")
         }
         try assertTypedResponse(responseLines[11], as: WrittenPrompt.self)
+        try assertTypedResponse(responseLines[12], as: EmptyParams.self)
+        try assertTypedResponse(responseLines[13], as: EmptyParams.self)
 
         let eventLines = try lines(in: directory.appending(path: "events.ndjson"))
         XCTAssertEqual(eventLines.count, 2)
@@ -123,7 +125,7 @@ final class ProtocolAndSafetyTests: XCTestCase {
         {
           "rootDir":"/tmp",
           "stats":{"totalProjects":0,"totalDependencies":0,"uniqueDependencies":0,"currentCount":0,"patchCount":0,"minorCount":0,"majorCount":0,"criticalCount":0,"scanTimeMs":1},
-          "packages":[],"projects":[],"availableProjects":[],"projectFilter":[],
+          "packages":[],"projects":[],"availableProjects":[],"repositories":[],"starredPackages":[],"projectFilter":[],
           "registryErrors":0,"advisoryErrors":0
         }
         """

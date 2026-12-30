@@ -18,17 +18,16 @@ enum AppSheet: Identifiable {
 @Observable
 final class AppCoordinator {
     let workspace = WorkspaceState()
-    let selection = SelectionState()
     let update = UpdatePlanState()
     let prompt: PromptState
+    let projects = ProjectsState()
+    let packages = PackagesState()
     let confirmation: UpdateConfirmationState
 
     var presentedSheet: AppSheet?
-    var isProjectPickerPresented = false
-    /// `nil` follows the data: Review opens whenever an installed graph exists.
-    var chosenPane: WorkspacePane?
-    /// The review queue item shown in the detail column; `nil` selects the first.
-    var reviewSelectionID: String?
+    private(set) var pane = WorkspacePane.projects
+    /// Where the last link was followed from. Choosing a tab forgets it.
+    private(set) var returnPoint: ReturnPoint?
     var installCLIMessage: String?
     private(set) var dismissedGuidanceIDs: Set<String>
 
@@ -40,9 +39,6 @@ final class AppCoordinator {
     @ObservationIgnored private var loadGeneration: UInt64 = 0
     @ObservationIgnored private var announcementEpoch = 0
     @ObservationIgnored private var announcedKeys: Set<String> = []
-#if DEBUG
-    @ObservationIgnored private var usesUITestFixture = false
-#endif
 
     init(
         client: CoreClient? = try? CoreClient.production(),
@@ -66,139 +62,87 @@ final class AppCoordinator {
         guard let fixture = environment["MONOGROVE_UI_FIXTURE"], !fixture.isEmpty else {
             return false
         }
-        usesUITestFixture = true
-
-        // Tests that click and type use the small workspace. Screenshot and
-        // performance tests use the full-size one.
-        let fixtureWorkspace = environment["MONOGROVE_UI_INTERACTION_FIXTURE"] == "1"
-            ? PreviewFixtures.interactionWorkspace
-            : PreviewFixtures.workspace
-
+        let sample = PreviewFixtures.workspace(starred: fixture != "projects-unstarred")
         workspace.bootstrap = BootstrapResponse(
-            protocolVersion: 1,
-            rootDir: fixtureWorkspace.rootDir,
-            needsSetup: false,
-            suggestedRoots: [],
-            helperVersion: "ui-test",
-            installedViaHomebrew: false
+            protocolVersion: 1, rootDir: sample.rootDir, needsSetup: false, suggestedRoots: [],
+            helperVersion: "ui-test", installedViaHomebrew: false
         )
-        workspace.snapshot = fixtureWorkspace
+        workspace.snapshot = sample
         workspace.phase = .ready
-        workspace.statusMessage = "2 packages not checked"
-        selection.showOnlyOutdated = true
-        _ = selection.selectInitialPackage(from: fixtureWorkspace.packages)
-        resetUsageSelectionForCurrentPackage()
+        workspace.scannedAt = .now
         update.reset()
 
-        let fixturePlan = PreviewFixtures.updatePlan(for: fixtureWorkspace)
         switch fixture {
         case "onboarding":
             workspace.bootstrap = BootstrapResponse(
-                protocolVersion: 1,
-                rootDir: "",
-                needsSetup: true,
-                suggestedRoots: [fixtureWorkspace.rootDir],
-                helperVersion: "ui-test",
-                installedViaHomebrew: false
+                protocolVersion: 1, rootDir: "", needsSetup: true, suggestedRoots: [sample.rootDir],
+                helperVersion: "ui-test", installedViaHomebrew: false
             )
             workspace.snapshot = nil
-            workspace.statusMessage = nil
             workspace.phase = .onboarding
         case "loading":
             workspace.snapshot = nil
-            workspace.statusMessage = nil
             workspace.loadProgress = LoadProgress(done: 413, total: 827)
             workspace.phase = .loading
-        case "review":
-            workspace.snapshot = PreviewFixtures.reviewWorkspace
-            reviewSelectionID = environment["MONOGROVE_UI_REVIEW_ITEM"]
+        case "rescanning":
+            workspace.loadProgress = LoadProgress(done: 413, total: 827)
+            workspace.phase = .loading
+        case "projects", "projects-unstarred":
+            choosePane(.projects)
+        case "projects-open":
+            if let first = sample.repositories.first { projects.open(first, starredPackages: sample.starredPackages) }
         case "prompt", "prompt-empty":
-            workspace.snapshot = PreviewFixtures.reviewWorkspace
-            chosenPane = .prompt
+            choosePane(.prompt)
             let isEmpty = fixture == "prompt-empty"
             prompt.packages = isEmpty ? [] : PreviewFixtures.promptPackages
             prompt.receive(isEmpty ? PreviewFixtures.emptyPrompt : PreviewFixtures.prompt, for: prompt.request)
-        case "plan":
-            update.strategy = .latest
-            update.plan = fixturePlan
-        case "progress":
-            update.isExecuting = true
-            update.progress = UpdateProgress(
-                package: fixturePlan.package,
-                done: 1,
-                total: 2,
-                current: fixturePlan.projects[1],
-                finished: fixturePlan.projects.first
-            )
-        case "result":
-            update.result = UpdateRun(
-                package: fixturePlan.package,
-                count: 2,
-                updated: 1,
-                projects: [
-                    fixtureTarget(from: fixturePlan.projects[0], success: true),
-                    fixtureTarget(
-                        from: fixturePlan.projects[1],
-                        success: false,
-                        error: "pnpm was not found",
-                        missingPackageManager: "pnpm",
-                        outputOmitted: true
-                    )
-                ]
-            )
-        case "error":
-            update.errorMessage = "This plan is out of date. Run a new dry run."
+        case "packages":
+            choosePane(.packages)
+        case "package-vulnerable":
+            openPackage("minimist", from: ReturnPoint(pane: .projects, title: "market-stalls"))
+        case "package-installed":
+            choosePane(.packages)
+            selectPackage("form-data")
+        case "package-skipped":
+            choosePane(.packages)
+            showPackages(.skipped)
+        case "package-starred", "plan", "blocked", "planning", "progress", "result", "failed", "error":
+            choosePane(.packages)
+            selectPackage("typescript")
+            guard fixture != "package-starred" else { break }
+            packages.unticked = PreviewFixtures.unplannedProjects
+            prepareUpdate(fixture)
         default:
-            break
+            preconditionFailure("No fixture named \(fixture)")
         }
         return true
     }
 
-    private func fixtureTarget(
-        from target: UpdateTarget,
-        success: Bool,
-        error: String? = nil,
-        missingPackageManager: String? = nil,
-        outputOmitted: Bool? = nil
-    ) -> UpdateTarget {
-        UpdateTarget(
-            package: target.package,
-            project: target.project,
-            path: target.path,
-            packageManager: target.packageManager,
-            kind: target.kind,
-            registryName: target.registryName,
-            oldVersion: target.oldVersion,
-            newVersion: target.newVersion,
-            severity: target.severity,
-            command: target.command,
-            catalogFile: target.catalogFile,
-            catalogName: target.catalogName,
-            success: success,
-            error: error,
-            output: success ? "updated dependency" : nil,
-            missingPackageManager: missingPackageManager,
-            outputTruncated: nil,
-            outputOmitted: outputOmitted,
-            mutationApplied: success,
-            outcomeUnknown: nil
-        )
-    }
-#endif
-
-    /// Applies the project selection and refreshes its filtered snapshot.
-    /// Interaction fixtures keep their deterministic in-memory snapshot; a
-    /// UI test must never accidentally turn a picker commit into a real scan
-    /// of the developer or CI machine.
-    func applyProjectSelection() async {
-#if DEBUG
-        if usesUITestFixture {
-            workspace.snapshot?.projectFilter = Array(selection.selectedProjectNames).sorted()
-            return
+    private func prepareUpdate(_ fixture: String) {
+        let plan = PreviewFixtures.updatePlan
+        switch fixture {
+        case "plan":
+            update.plan = plan
+        case "blocked":
+            update.plan = UpdatePlan(
+                planId: plan.planId, package: plan.package, projectScope: nil, strategy: plan.strategy, count: 2, projects: Array(plan.projects.prefix(2))
+            )
+            update.blocked = [PreviewFixtures.blockedTarget]
+        case "planning":
+            update.planningID = UUID()
+        case "progress":
+            update.isExecuting = true
+            update.plan = plan
+            update.progress = UpdateProgress(package: plan.package, done: 1, total: 3, current: plan.projects[1], finished: plan.projects[0])
+        case "result":
+            update.result = PreviewFixtures.updateRun
+        case "failed":
+            update.result = PreviewFixtures.failedRun
+        default:
+            update.errorMessage = "package.json, the lockfile or package manager settings have uncommitted changes in \(plan.projects[0].path); commit or stash them first"
         }
-#endif
-        await load()
     }
+#endif
 
     /// Bootstraps the helper, chooses onboarding or workspace presentation,
     /// and installs the event route before issuing requests.
@@ -223,7 +167,7 @@ final class AppCoordinator {
             if bootstrap.needsSetup {
                 workspace.phase = .onboarding
             } else {
-                await load(projectFilter: [])
+                await load()
             }
         } catch {
             setFailure(error)
@@ -246,34 +190,36 @@ final class AppCoordinator {
         guard let client else { return }
         await supersedeActiveLoad(using: client)
         workspace.phase = .loading
+        workspace.snapshot = nil
         update.reset()
         do {
             _ = try await client.setRoot(path)
-            selection.selectedProjectNames.removeAll()
+            projects.close()
+            packages.select(nil)
             prompt.forgetSelection()
-            await load(projectFilter: [])
+            await load()
         } catch {
             setFailure(error)
         }
     }
 
-    /// Opens the Prompt tab with one package chosen, in the given projects or in
-    /// all of its own.
-    func openPrompt(_ task: PromptTask, strategy: UpdateStrategy, package: String, projects: Set<String>? = nil) {
+    /// Opens the Prompt tab with these packages chosen, in the given projects or in
+    /// all of their own.
+    func openPrompt(_ task: PromptTask, strategy: UpdateStrategy, packages: Set<String>, projects: Set<String>? = nil, from origin: ReturnPoint? = nil) {
         prompt.task = task
         prompt.strategy = strategy
-        prompt.packages = [package]
-        prompt.exceptProjects = projects.map(projectsUsing(package).subtracting) ?? []
+        prompt.packages = packages
+        prompt.exceptProjects = projects.map(projectsUsing(packages).subtracting) ?? []
         prompt.packageSearch = ""
         prompt.projectSearch = ""
-        chosenPane = .prompt
+        follow(to: .prompt, from: origin)
     }
 
-    /// Every project with any version of a package, whether or not it lists it.
-    private func projectsUsing(_ package: String) -> Set<String> {
+    /// Every project with any version of the packages, whether or not it lists them.
+    private func projectsUsing(_ packages: Set<String>) -> Set<String> {
         guard let snapshot = workspace.snapshot else { return [] }
-        let listed = snapshot.packages.filter { $0.name == package }.flatMap(\.versionSpread).flatMap(\.projects)
-        let exposed = (snapshot.findings ?? []).filter { $0.package == package }.flatMap(\.exposures).map(\.project)
+        let listed = snapshot.packages.filter { packages.contains($0.name) }.flatMap(\.versionSpread).flatMap(\.projects)
+        let exposed = (snapshot.findings ?? []).filter { packages.contains($0.package) }.flatMap(\.exposures).map(\.project)
         return Set(listed + exposed)
     }
 
@@ -308,11 +254,16 @@ final class AppCoordinator {
         Set((workspace.snapshot?.findings ?? []).filter { !$0.fixedIn.isEmpty }.map(\.package)).sorted()
     }
 
-    func deferRelease(_ release: ReleaseEvidence, projects: [String], deferred: Bool) async {
+    /// Skips a version in every project, or stops skipping it.
+    func skip(_ release: ReleaseEvidence, _ isSkipped: Bool) async {
         guard let client else { return }
         do {
-            let _: EmptyParams = try await client.request(.deferRelease, params: DeferReleaseParams(package: release.package, version: release.version, projects: projects, deferred: deferred))
-            await load()
+            let left: DeferReleaseResponse = try await client.request(.deferRelease, params: DeferReleaseParams(
+                package: release.package, version: release.version, projects: release.projects ?? [], deferred: isSkipped
+            ))
+            resetUpdate()
+            workspace.snapshot?.repositories = left.repositories
+            announceOnce(key: "skip-\(release.id)-\(isSkipped)", message: "\(isSkipped ? "Skipped" : "No longer skipping") \(release.package) \(release.version).")
         } catch { workspace.statusMessage = error.localizedDescription }
     }
 
@@ -324,8 +275,9 @@ final class AppCoordinator {
         } catch { setFailure(error) }
     }
 
-    /// Loads a workspace snapshot. A newer load cancels the one before it.
-    func load(projectFilter: [String]? = nil, preservingFinalResult: Bool = false, force: Bool = false) async {
+    /// Scans the projects folder. A newer scan cancels the one before it. What was
+    /// on screen stays there until it finishes.
+    func load(preservingFinalResult: Bool = false, force: Bool = false) async {
         guard let client else { return }
         let requestID = UUID()
         loadGeneration &+= 1
@@ -343,22 +295,18 @@ final class AppCoordinator {
         update.reset()
         update.result = preservedResult
         do {
-            let filter = projectFilter ?? Array(selection.selectedProjectNames).sorted()
-            let snapshot = try await client.load(
-                projectFilter: filter,
-                requestID: requestID, force: force
-            )
+            let snapshot = try await client.load(requestID: requestID, force: force)
             guard generation == loadGeneration,
                   activeLoadRequestID == requestID else {
                 return
             }
             workspace.snapshot = snapshot
             prompt.invalidate()
-            selection.selectedProjectNames = Set(snapshot.projectFilter)
-            _ = selection.selectInitialPackage(from: snapshot.packages)
-            resetUsageSelectionForCurrentPackage()
             workspace.phase = .ready
-            workspace.statusMessage = "Scanned \(ReviewFormat.count(snapshot.stats.totalProjects, "project"))"
+            workspace.statusMessage = nil
+            workspace.scannedAt = .now
+            if openRepository == nil { projects.close() }
+            openFirstPackageIfNeeded()
             announceOnce(
                 key: "load-complete",
                 message: "Scan complete. \(snapshot.stats.totalProjects) projects and \(snapshot.stats.uniqueDependencies) packages."
@@ -382,78 +330,71 @@ final class AppCoordinator {
         await progressEvents.finishLoad(requestID: requestID)
     }
 
-    func planSecurityFix(_ package: String, version: String, projects: [String]) async {
-        guard let client else { return }
-        update.strategy = .security
-        update.isPlanning = true
-        update.errorMessage = nil
-        do {
-            let plan: UpdatePlan = try await client.request(.dryRunUpdate, params: UpdateRequest(planId: nil, package: package, version: version, projects: projects, strategy: .security))
-            update.plan = plan
-        } catch { update.errorMessage = error.localizedDescription }
-        update.isPlanning = false
+    // MARK: Updating a package
+
+    /// Works out what updating the ticked projects would run. Nothing changes yet.
+    func previewUpdate() async {
+        guard let page = packagePage else { return }
+        await previewUpdate(page, in: tickedProjects(on: page))
     }
 
-    func planSelectedPackage(strategy: UpdateStrategy) async {
-        guard let client,
-              let package = selectedPackage else { return }
-        update.strategy = strategy
-        update.isPlanning = true
-        update.errorMessage = nil
-        do {
-            let request = UpdateRequest(
-                planId: nil,
-                package: package.name,
-                projects: Array(selection.selectedUsageProjectNames).sorted(),
-                strategy: strategy
-            )
-            let plan: UpdatePlan = try await client.request(.dryRunUpdate, params: request)
-            update.plan = plan
-            announceOnce(key: "plan-ready", message: "Dry run ready with \(ReviewFormat.count(plan.count, "update")).")
-        } catch {
-            update.errorMessage = error.localizedDescription
-            announceOnce(key: "plan-error", message: "Dry run failed. \(error.localizedDescription)")
-        }
-        update.isPlanning = false
+    /// Previews again for the projects that failed.
+    func retry() async {
+        guard let page = packagePage, let result = update.result, result.package == page.name else { return }
+        await previewUpdate(page, in: Set(result.projects.filter { $0.success != true }.map(\.project)))
     }
 
-    func planSelectedProjects(strategy: UpdateStrategy) async {
-        guard let client, !selection.selectedProjectNames.isEmpty else { return }
-        update.strategy = strategy
+    private func previewUpdate(_ page: PackagePage, in projects: Set<String>) async {
+        guard let client, !projects.isEmpty, !update.isExecuting else { return }
+        let strategy = strategy(for: page)
+        let id = UUID()
+        resetUpdate()
+        update.planningID = id
         beginAnnouncementCycle()
-        announceOnce(key: "bulk-plan-start", message: "Preparing the project update dry run.")
-        update.isPlanning = true
-        update.errorMessage = nil
         do {
-            let request = ProjectUpdateRequest(
-                planId: nil,
-                projects: Array(selection.selectedProjectNames).sorted(),
-                strategy: strategy
-            )
-            update.plan = try await client.request(.dryRunProjectUpdateAll, params: request)
-            announceOnce(
-                key: "bulk-plan-ready",
-                message: "Dry run ready with \(ReviewFormat.count(update.plan?.count ?? 0, "update"))."
-            )
+            func ask(_ projects: Set<String>) async throws -> UpdatePlan {
+                try await client.request(.dryRunUpdate, params: UpdateRequest(package: page.name, projects: projects.sorted(), strategy: strategy))
+            }
+            var plan: UpdatePlan? = try await ask(projects)
+            let blocked = plan?.projects.filter { $0.missingPackageManager != nil } ?? []
+            if !blocked.isEmpty {
+                // A project's workspaces share its package manager.
+                let ready = projects.subtracting(blocked.flatMap { target in repository(of: target.project)?.projects ?? [target.project] })
+                plan = ready.isEmpty ? nil : try await ask(ready)
+            }
+            guard update.planningID == id else { return }
+            update.planningID = nil
+            update.plan = plan
+            update.blocked = blocked
+            announceOnce(key: "plan-ready", message: "Preview ready. \(TextFormat.count(projectCount(plan?.projects ?? []), "project")) can update.")
         } catch {
-            update.errorMessage = error.localizedDescription
-            announceOnce(
-                key: "bulk-plan-error",
-                message: "Dry run failed. \(error.localizedDescription)"
-            )
+            guard update.planningID == id else { return }
+            update.planningID = nil
+            update.errorMessage = message(for: error)
+            announceOnce(key: "plan-error", message: "Preview failed. \(error.localizedDescription)")
         }
-        update.isPlanning = false
     }
 
-    func changeUpdateStrategy(_ strategy: UpdateStrategy) async {
-        guard update.strategy != strategy else { return }
-        update.strategy = strategy
-        guard let plan = update.plan else { return }
-        if let scope = plan.projectScope, !scope.isEmpty {
-            await planSelectedProjects(strategy: strategy)
-        } else {
-            await planSelectedPackage(strategy: strategy)
+    /// The helper's own words are for its command line, where a preview is a dry run.
+    private func message(for error: Error) -> String {
+        switch (error as? ProtocolFailure)?.code {
+        case "desktop/stale-plan", "desktop/review-required": "Something changed since this preview. Close it and preview the update again."
+        default: error.localizedDescription
         }
+    }
+
+    /// Discards a preview or result. A run in progress keeps its panel.
+    func resetUpdate() {
+        if !update.isExecuting { update.reset() }
+    }
+
+    func repository(of project: String) -> Repository? {
+        repositories.first { $0.projects.contains(project) }
+    }
+
+    /// How many projects these are in. One can have several workspaces.
+    func projectCount(_ targets: [UpdateTarget]) -> Int {
+        Set(targets.map { repository(of: $0.project)?.path ?? $0.project }).count
     }
 
     /// A plan that touches two or more projects asks before it runs.
@@ -492,39 +433,29 @@ final class AppCoordinator {
         guard let client,
               let plan = update.plan else { return }
         beginAnnouncementCycle()
-        announceOnce(key: "update-start", message: "Running \(ReviewFormat.count(plan.count, "reviewed update")).")
+        announceOnce(key: "update-start", message: "Running \(TextFormat.count(plan.count, "reviewed update")).")
         update.isExecuting = true
         update.progress = nil
         let requestID = UUID()
         await progressEvents.beginUpdate(requestID: requestID)
         do {
-            let result: UpdateRun
-            if let scope = plan.projectScope, !scope.isEmpty {
-                result = try await client.request(
-                    .runProjectUpdateAll,
-                    params: ProjectUpdateRequest(planId: plan.planId, projects: scope, strategy: plan.strategy),
-                    requestID: requestID
-                )
-            } else {
-                result = try await client.request(
-                    .runUpdate,
-                    params: UpdateRequest(planId: plan.planId, package: plan.package, projects: plan.selection ?? plan.projects.map(\.project), strategy: plan.strategy),
-                    requestID: requestID
-                )
-            }
+            let result: UpdateRun = try await client.request(
+                .runUpdate,
+                params: UpdateRequest(planId: plan.planId, package: plan.package, projects: plan.selection ?? plan.projects.map(\.project), strategy: plan.strategy),
+                requestID: requestID
+            )
             update.result = result
             update.plan = nil
-            workspace.statusMessage = "\(result.updated) of \(ReviewFormat.count(result.count, "update")) applied"
             announceOnce(
                 key: "update-complete",
-                message: "Update finished. \(result.updated) of \(ReviewFormat.count(result.count, "update")) applied."
+                message: "Update finished. \(result.updated) of \(TextFormat.count(result.count, "update")) applied."
             )
             await load(preservingFinalResult: true)
         } catch {
             if updateOutcomeIsUnknown(error) {
                 invalidateAfterUnknownUpdateOutcome(error)
             } else {
-                update.errorMessage = error.localizedDescription
+                update.errorMessage = message(for: error)
                 announceOnce(key: "update-error", message: "Update failed. \(error.localizedDescription)")
             }
         }
@@ -573,43 +504,6 @@ final class AppCoordinator {
         NSWorkspace.shared.open(url)
     }
 
-    var selectedPackage: PackageSpread? {
-        workspace.snapshot?.packages.first { $0.id == selection.selectedPackageID }
-    }
-
-    var filteredPackages: [PackageSpread] {
-        guard let packages = workspace.snapshot?.packages else { return [] }
-        let query = selection.packageSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        return packages.filter { package in
-            (!selection.showOnlyOutdated || package.worstSeverity.isOutdated)
-                && (selection.severityFilter == nil || package.worstSeverity == selection.severityFilter)
-                && (query.isEmpty || package.name.localizedStandardContains(query))
-        }
-    }
-
-    var selectedPackageProjectUsages: [PackageProjectUsage] {
-        guard let package = selectedPackage else { return [] }
-        return package.versionSpread
-            .flatMap { usage in
-                usage.projects.map {
-                    PackageProjectUsage(
-                        projectName: $0,
-                        version: usage.version,
-                        source: usage.source,
-                        severity: usage.severity,
-                        advisoryTone: usage.severity == .critical
-                            ? package.advisoryTone(projects: [$0]) : nil
-                    )
-                }
-            }
-            .sorted {
-                if $0.severity != $1.severity {
-                    return $0.severity > $1.severity
-                }
-                return $0.projectName.localizedStandardCompare($1.projectName) == .orderedAscending
-            }
-    }
-
     var suggestedRoots: [String] {
         workspace.bootstrap?.suggestedRoots ?? []
     }
@@ -618,65 +512,148 @@ final class AppCoordinator {
         workspace.bootstrap?.installedViaHomebrew == true
     }
 
-    func selectPackage(_ packageID: String?) {
-        guard selection.selectedPackageID != packageID else { return }
-        selection.selectedPackageID = packageID
-        update.reset()
-        resetUsageSelectionForCurrentPackage()
+    func choosePane(_ pane: WorkspacePane) {
+        follow(to: pane, from: nil)
     }
 
-    func setPackageSearch(_ value: String) {
-        guard selection.packageSearch != value else { return }
-        selection.packageSearch = value
-        invalidateForPackageFilterChange()
+    func goBack() {
+        guard let returnPoint else { return }
+        choosePane(returnPoint.pane)
     }
 
-    func setSeverityFilter(_ severity: Severity?) {
-        guard selection.severityFilter != severity else { return }
-        selection.severityFilter = severity
-        invalidateForPackageFilterChange()
+    private func follow(to pane: WorkspacePane, from origin: ReturnPoint?) {
+        self.pane = pane
+        returnPoint = origin
+        if pane == .packages { openFirstPackageIfNeeded() }
     }
 
-    func setShowOnlyOutdated(_ value: Bool) {
-        guard selection.showOnlyOutdated != value else { return }
-        selection.showOnlyOutdated = value
-        invalidateForPackageFilterChange()
+    // MARK: Projects
+
+    var projectScope: ProjectScope {
+        projects.chosenScope ?? (repositories.contains { $0.mark == .starred } ? .starred : .all)
     }
 
-    func setUsageSelection(_ names: Set<String>, anchor: Int?) {
-        let eligible = Set(selectedPackageProjectUsages.filter(\.isEligible).map(\.projectName))
-        let sanitized = names.intersection(eligible)
-        guard sanitized != selection.selectedUsageProjectNames
-                || anchor != selection.usageSelectionAnchor else { return }
-        selection.selectedUsageProjectNames = sanitized
-        selection.usageSelectionAnchor = anchor
-        update.reset()
+    private var repositories: [Repository] { workspace.snapshot?.repositories ?? [] }
+
+    var openRepository: Repository? {
+        repositories.first { $0.path == projects.selectedPath }
     }
 
-    func clearUpdateSummary() {
-        update.reset()
+    /// Which projects every tab counts and lists.
+    func chooseScope(_ scope: ProjectScope) {
+        projects.chosenScope = scope
+        resetUpdate()
+        openFirstPackageIfNeeded()
     }
 
-    func resetReviewedPlan() {
-        update.reset()
+    /// Stars or ignores a project, or does neither when `mark` is nil.
+    func mark(_ repository: Repository, as mark: ProjectMark?) async {
+        // The first star would otherwise swap the list for one with a single row.
+        projects.chosenScope = projectScope
+        await save(.markProject, MarkProjectParams(path: repository.path, mark: mark?.rawValue ?? "")) { snapshot in
+            guard let index = snapshot.repositories.firstIndex(where: { $0.path == repository.path }) else { return }
+            snapshot.repositories[index].mark = mark
+        }
     }
 
-    var isReviewAvailable: Bool {
-        workspace.snapshot?.graph != nil
+    func star(package: String, _ starred: Bool) async {
+        await save(.starPackage, StarPackageParams(package: package, starred: starred)) { snapshot in
+            snapshot.starredPackages.removeAll { $0 == package }
+            if starred { snapshot.starredPackages = (snapshot.starredPackages + [package]).sorted() }
+        }
     }
 
-    var pane: WorkspacePane {
-        let pane = chosenPane ?? .review
-        return pane == .review && !isReviewAvailable ? .packages : pane
+    /// Shows a choice straight away, and takes it back if it can't be saved.
+    private func save(_ method: DesktopMethod, _ params: some Encodable & Sendable, change: (inout Snapshot) -> Void) async {
+        let before = (workspace.snapshot?.repositories, workspace.snapshot?.starredPackages)
+        if var snapshot = workspace.snapshot {
+            change(&snapshot)
+            workspace.snapshot = snapshot
+        }
+        guard let client else { return }
+        do {
+            let _: EmptyParams = try await client.request(method, params: params)
+        } catch {
+            if let repositories = before.0, let starred = before.1 {
+                workspace.snapshot?.repositories = repositories
+                workspace.snapshot?.starredPackages = starred
+            }
+            workspace.statusMessage = error.localizedDescription
+        }
     }
 
-    func showReview(selecting id: String? = nil) {
-        if let id { reviewSelectionID = id }
-        chosenPane = .review
+    // MARK: Packages
+
+    var packageOverview: PackageOverview? {
+        workspace.snapshot.map {
+            PackageOverview(snapshot: $0, scope: projectScope, filter: packages.filter, query: packages.search, guidance: Set($0.packages.filter { !guidance(for: $0).shown.isEmpty }.map(\.name)))
+        }
     }
 
-    func visibleGuidance(for package: PackageSpread) -> [DependencyGuidance] {
-        (package.guidance ?? []).filter { !dismissedGuidanceIDs.contains($0.id) }
+    var packagePage: PackagePage? {
+        guard let name = packages.selected, let snapshot = workspace.snapshot else { return nil }
+        return PackagePage(name, snapshot: snapshot, scope: projectScope, isReplaceable: !guidance(for: name).shown.isEmpty)
+    }
+
+    /// The version chosen for the package, or the suggested one.
+    func strategy(for page: PackagePage) -> UpdateStrategy {
+        if let chosen = packages.chosenStrategy, page.strategies.contains(chosen) { return chosen }
+        return page.strategies.first ?? .latest
+    }
+
+    func tickedProjects(on page: PackagePage) -> Set<String> {
+        page.eligible(for: strategy(for: page)).subtracting(packages.unticked)
+    }
+
+    func selectPackage(_ name: String) {
+        guard packages.selected != name else { return }
+        packages.select(name)
+        resetUpdate()
+    }
+
+    func showPackages(_ filter: PackageFilter) {
+        packages.filter = filter
+        packages.search = ""
+        if let first = packageOverview?.names.first { selectPackage(first) }
+    }
+
+    func chooseStrategy(_ strategy: UpdateStrategy) {
+        packages.chosenStrategy = strategy
+        packages.unticked = []
+        resetUpdate()
+    }
+
+    func toggleProjects(_ projects: [String]) {
+        packages.toggle(projects)
+        resetUpdate()
+    }
+
+    func openPackage(_ name: String, from origin: ReturnPoint) {
+        packages.filter = .behind
+        packages.search = ""
+        selectPackage(name)
+        follow(to: .packages, from: origin)
+    }
+
+    func writePackagePrompt(_ page: PackagePage) {
+        openPrompt(
+            page.strategies.isEmpty ? .investigate : .update, strategy: strategy(for: page), packages: [page.name],
+            projects: tickedProjects(on: page), from: ReturnPoint(pane: .packages, title: page.name)
+        )
+    }
+
+    private func openFirstPackageIfNeeded() {
+        guard packagePage == nil else { return }
+        packages.select(packageOverview?.names.first)
+    }
+
+    func guidance(for name: String) -> (shown: [DependencyGuidance], hidden: [DependencyGuidance]) {
+        workspace.snapshot?.packages.first { $0.name == name }.map(guidance) ?? ([], [])
+    }
+
+    private func guidance(for package: PackageSpread) -> (shown: [DependencyGuidance], hidden: [DependencyGuidance]) {
+        let notes = package.guidance ?? []
+        return (notes.filter { !dismissedGuidanceIDs.contains($0.id) }, notes.filter { dismissedGuidanceIDs.contains($0.id) })
     }
 
     func dismissGuidance(_ id: String) {
@@ -700,7 +677,7 @@ final class AppCoordinator {
         update.plan = nil
         update.result = nil
         update.progress = nil
-        update.errorMessage = "Update outcome unknown. Rescan your projects and run a new dry run before making further changes."
+        update.errorMessage = "Update outcome unknown. Rescan your projects and check them before changing anything else."
         workspace.phase = .failed(update.errorMessage ?? error.localizedDescription)
         announceOnce(key: "unknown-outcome", message: update.errorMessage ?? "Update outcome unknown.")
     }
@@ -727,19 +704,6 @@ final class AppCoordinator {
     private func setFailure(_ error: Error) {
         workspace.phase = .failed(error.localizedDescription)
         announceOnce(key: "failure", message: "Monogrove could not load. \(error.localizedDescription)")
-    }
-
-    private func invalidateForPackageFilterChange() {
-        update.reset()
-        let visible = filteredPackages
-        if selection.selectInitialPackage(from: visible) {
-            resetUsageSelectionForCurrentPackage()
-        }
-    }
-
-    private func resetUsageSelectionForCurrentPackage() {
-        let eligible = Set(selectedPackageProjectUsages.filter(\.isEligible).map(\.projectName))
-        selection.resetUsageSelection(to: eligible)
     }
 
     private func beginAnnouncementCycle() {

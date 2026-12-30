@@ -25,6 +25,8 @@ type Repository struct {
 	Projects   []string `json:"projects"`
 	// Updates lists each package once, worst first.
 	Updates []RepositoryUpdate `json:"updates"`
+	// Skipped lists the updates left out because their version was skipped.
+	Skipped []RepositoryUpdate `json:"skipped,omitempty"`
 	// LatestUnknown counts the packages whose latest version couldn't be found.
 	LatestUnknown int `json:"latestUnknown,omitempty"`
 	// SecurityGaps says why security problems could be missing from Updates.
@@ -69,7 +71,7 @@ func newRepositories(result *groveapp.LoadResult, prefs *config.ReviewPreference
 			Name: checkout.Name, Path: checkout.Path, Mark: prefs.ProjectMarks[checkout.Path],
 			InGit: checkout.InGit, LastCommit: checkout.LastCommit, Projects: checkout.Projects,
 		}
-		updates := map[string]*RepositoryUpdate{}
+		updates, skipped := map[string]*RepositoryUpdate{}, map[string]*RepositoryUpdate{}
 		for _, name := range checkout.Projects {
 			for _, update := range vulnerable[name] {
 				merge(updates, update)
@@ -85,29 +87,38 @@ func newRepositories(result *groveapp.LoadResult, prefs *config.ReviewPreference
 				if dep.Drift == scanner.Unknown && !dep.Unpublished {
 					unknown[dep.Name] = true
 				}
-				if dep.Drift <= scanner.Current || prefs.ReleaseDeferrals[config.ReleaseKey(dep.RegistryPackageName(), dep.Latest, project.Path)] {
+				if dep.Drift <= scanner.Current {
 					continue
 				}
-				if known := updates[dep.Name]; known != nil && known.isVulnerable() {
+				if slices.ContainsFunc(vulnerable[name], func(u RepositoryUpdate) bool { return u.Package == dep.Name }) {
 					continue // fixing it comes first
 				}
-				merge(updates, RepositoryUpdate{
+				list := updates
+				if prefs.ReleaseDeferrals[config.ReleaseKey(dep.RegistryPackageName(), dep.Latest, project.Path)] {
+					list = skipped
+				}
+				merge(list, RepositoryUpdate{
 					Package: dep.Name, Severity: dep.Drift.String(), Projects: []string{name},
 					Versions: []VersionChange{{From: dep.Current, To: dep.Latest}},
 				})
 			}
 		}
 		repository.LatestUnknown = len(unknown)
-		repository.Updates = make([]RepositoryUpdate, 0, len(updates))
-		for _, update := range updates {
-			repository.Updates = append(repository.Updates, *update)
-		}
-		slices.SortFunc(repository.Updates, func(a, b RepositoryUpdate) int {
-			return cmp.Or(cmp.Compare(b.rank(), a.rank()), cmp.Compare(a.Package, b.Package))
-		})
+		repository.Updates, repository.Skipped = worstFirst(updates), worstFirst(skipped)
 		repositories = append(repositories, repository)
 	}
 	return repositories
+}
+
+func worstFirst(updates map[string]*RepositoryUpdate) []RepositoryUpdate {
+	sorted := make([]RepositoryUpdate, 0, len(updates))
+	for _, update := range updates {
+		sorted = append(sorted, *update)
+	}
+	slices.SortFunc(sorted, func(a, b RepositoryUpdate) int {
+		return cmp.Or(cmp.Compare(urgency(b.Severity), urgency(a.Severity)), cmp.Compare(a.Package, b.Package))
+	})
+	return sorted
 }
 
 // vulnerableUpdates lists what each project has to fix.
@@ -145,7 +156,7 @@ func merge(updates map[string]*RepositoryUpdate, next RepositoryUpdate) {
 		updates[next.Package] = &next
 		return
 	}
-	if next.rank() > known.rank() {
+	if urgency(next.Severity) > urgency(known.Severity) {
 		known.Severity, known.Summary = next.Severity, next.Summary
 	}
 	if next.InstalledBy == "" {
@@ -161,16 +172,6 @@ func merge(updates map[string]*RepositoryUpdate, next RepositoryUpdate) {
 			known.Projects = append(known.Projects, project)
 		}
 	}
-}
-
-func (u RepositoryUpdate) isVulnerable() bool { return severityRank(u.Severity) == 0 }
-
-// rank puts every security problem above every other update.
-func (u RepositoryUpdate) rank() int {
-	if u.isVulnerable() {
-		return 10 + promptRank(u.Severity)
-	}
-	return severityRank(u.Severity)
 }
 
 // StarPackage records whether a package is one to keep up to date everywhere.
@@ -256,7 +257,9 @@ func (s *Service) Repositories(ctx context.Context) ([]Repository, []string, err
 	if err != nil {
 		return nil, nil, err
 	}
-	groveapp.LoadCheckouts(ctx, result)
+	if result.Checkouts == nil {
+		groveapp.LoadCheckouts(ctx, result)
+	}
 	return newRepositories(result, prefs), starredPackages(prefs), nil
 }
 

@@ -15,6 +15,8 @@ struct Snapshot: Codable, Equatable, Sendable {
     var projects: [Project]
     var outdatedPackageCount: Int { packages.count { $0.worstSeverity.isOutdated } }
     var availableProjects: [ProjectListing]
+    var repositories: [Repository] = []
+    var starredPackages: [String] = []
     var projectFilter: [String]
     var registryErrors: Int
     var registryErrorDetails: [RegistryErrorDetail]?
@@ -57,6 +59,46 @@ struct ProjectListing: Codable, Equatable, Sendable, Identifiable {
     let isMonorepoRoot: Bool?
     let group: String?
     var id: String { path }
+}
+
+/// One row of the overview: a Git checkout, or a project outside Git.
+struct Repository: Codable, Equatable, Sendable, Identifiable {
+    let name: String
+    let path: String
+    var mark: ProjectMark? = nil
+    let inGit: Bool
+    /// In Unix seconds. Nil when Git couldn't say.
+    var lastCommit: Int? = nil
+    let projects: [String]
+    /// Each package once, worst first.
+    let updates: [RepositoryUpdate]
+    /// Versions it won't be offered.
+    var skipped: [RepositoryUpdate]? = nil
+    var latestUnknown: Int? = nil
+    var securityGaps: [String]? = nil
+    var id: String { path }
+}
+
+enum ProjectMark: String, Codable, Sendable {
+    case starred, ignored
+}
+
+/// One package to update. A vulnerable one goes to the version with the fix.
+struct RepositoryUpdate: Codable, Equatable, Sendable, Identifiable {
+    let package: String
+    /// An advisory's rating in capitals, or the size of the change.
+    let severity: String
+    let versions: [VersionChange]
+    let projects: [String]
+    var summary: String? = nil
+    var installedBy: String? = nil
+    var id: String { package }
+}
+
+struct VersionChange: Codable, Equatable, Sendable {
+    let from: String
+    /// Nil when no fixed version is known.
+    var to: String? = nil
 }
 
 enum Severity: String, Codable, CaseIterable, Comparable, Sendable {
@@ -162,13 +204,6 @@ struct UpdatePlan: Codable, Equatable, Sendable, Identifiable {
         let targets = Set(projects.map(\.project))
         return (impactedProjects ?? []).filter { !targets.contains($0) }
     }
-
-    /// Folders grouped by their Git status, so each status is written once.
-    var foldersByGitStatus: [(status: String, folders: [String])] {
-        Dictionary(grouping: (gitStatus ?? [:]).keys) { gitStatus?[$0] ?? "" }
-            .map { (status: $0.key, folders: $0.value.sorted()) }
-            .sorted { $0.status < $1.status }
-    }
 }
 
 struct UpdateTarget: Codable, Equatable, Sendable, Identifiable {
@@ -199,17 +234,6 @@ struct UpdateTarget: Codable, Equatable, Sendable, Identifiable {
     let outcomeUnknown: Bool?
     var id: String { [package ?? "", project, kind, catalogName ?? ""].joined(separator: "|") }
 
-    /// The helper sends a bare key ("dev", "production"); rows show words.
-    var kindLabel: String {
-        switch kind {
-        case "production": "Dependency"
-        case "dev": "Dev dependency"
-        case "optional": "Optional dependency"
-        case "peer": "Peer dependency"
-        case "transitive": "Transitive dependency"
-        default: kind
-        }
-    }
 }
 
 struct LoadProgress: Codable, Equatable, Sendable {

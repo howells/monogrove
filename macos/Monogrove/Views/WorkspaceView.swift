@@ -1,11 +1,8 @@
 import SwiftUI
-import AppKit
 
-/// Lays out the workspace. The sidebar, detail, targets, inspector and banners each
-/// have their own file, so keep feature code out of this one.
+/// The chosen tab, under anything the whole window should know.
 struct WorkspaceView: View {
     @Environment(MonogroveTheme.self) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let coordinator: AppCoordinator
 
@@ -21,49 +18,12 @@ struct WorkspaceView: View {
                 Divider()
             }
             switch coordinator.pane {
-            case .review: reviewColumns
-            case .packages: workspaceColumns
+            case .projects: ProjectsView(coordinator: coordinator)
+            case .packages: PackagesView(coordinator: coordinator)
             case .prompt: PromptView(coordinator: coordinator)
             }
         }
         .background(theme.canvas)
-    }
-
-    /// Review gives its detail the inspector's width until there is a plan to
-    /// show; the inspector then slides in from the trailing edge.
-    private var reviewColumns: some View {
-        let showsInspector = coordinator.update.hasContent
-        return HStack(spacing: 0) {
-            DependencyReview(coordinator: coordinator)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showsInspector {
-                UpdateInspector(coordinator: coordinator)
-                    .frame(width: MonogroveMetrics.Workspace.inspectorWidth)
-                    .overlay(alignment: .leading) {
-                        WorkspaceSeparator()
-                    }
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .clipped()
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.28), value: showsInspector)
-    }
-
-    private var workspaceColumns: some View {
-        HStack(spacing: 0) {
-            PackageSidebar(coordinator: coordinator)
-                .frame(width: MonogroveMetrics.Workspace.sidebarWidth)
-                .overlay(alignment: .trailing) {
-                    WorkspaceSeparator()
-                }
-            PackageDetail(coordinator: coordinator)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            UpdateInspector(coordinator: coordinator)
-                .frame(width: MonogroveMetrics.Workspace.inspectorWidth)
-                .overlay(alignment: .leading) {
-                    WorkspaceSeparator()
-                }
-        }
     }
 }
 

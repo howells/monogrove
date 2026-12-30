@@ -53,6 +53,9 @@ func TestARepositoryListsEachPackageOnceAtItsWorst(t *testing.T) {
 			{Package: "next", Severity: "major", Versions: []VersionChange{{"15.0.0", "16.0.0"}, {"15.9.0", "16.0.0"}}, Projects: []string{"market", "market/web"}},
 			{Package: "react", Severity: "patch", Versions: []VersionChange{{"19.0.0", "19.0.1"}}, Projects: []string{"market/web"}},
 		},
+		Skipped: []RepositoryUpdate{
+			{Package: "commander", Severity: "major", Versions: []VersionChange{{"14.0.0", "15.0.0"}}, Projects: []string{"market/web"}},
+		},
 		LatestUnknown: 1, SecurityGaps: []string{"Old lockfile"},
 	}}
 	if !reflect.DeepEqual(got, want) {

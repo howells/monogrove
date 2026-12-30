@@ -355,7 +355,7 @@ func checkDependencyGit(ctx context.Context, projectsFolder string, files map[st
 			return err
 		}
 		if len(out) > 0 {
-			return fmt.Errorf("package.json, the lockfile or package manager settings have uncommitted changes in %s; commit or stash them before a dry run", dir)
+			return fmt.Errorf("package.json, the lockfile or package manager settings have uncommitted changes in %s; commit or stash them first", dir)
 		}
 	}
 	return nil

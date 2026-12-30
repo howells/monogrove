@@ -1,7 +1,7 @@
 import XCTest
 @testable import Monogrove
 
-final class ReviewArithmeticTests: XCTestCase {
+final class VersionArithmeticTests: XCTestCase {
     func testPrereleaseSortsBeforeItsRelease() throws {
         let beta = try XCTUnwrap(LooseVersion("1.2.3-beta.1"))
         let release = try XCTUnwrap(LooseVersion("1.2.3"))
