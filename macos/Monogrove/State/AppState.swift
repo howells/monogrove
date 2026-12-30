@@ -40,6 +40,7 @@ final class WorkspaceState {
     var statusMessage: String?
     var scannedAt: Date?
     var bootstrap: BootstrapResponse?
+    var showsFailedChecks = false
 }
 
 /// State for the review-before-mutation workflow. A reviewed plan is not a

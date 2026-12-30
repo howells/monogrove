@@ -157,44 +157,6 @@ struct QuietMenu<Value: Hashable>: View {
     }
 }
 
-/// An icon in the shared icon column, then text on the shared text edge.
-struct IconColumnLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: MonogroveMetrics.Layout.iconGap) {
-            configuration.icon
-                .frame(width: MonogroveMetrics.Layout.iconColumn)
-            configuration.title
-        }
-    }
-}
-
-/// A disclosure that draws its own arrow. In a list the standard one is hidden,
-/// so nothing shows that the row opens.
-struct RowDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                configuration.isExpanded.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.right")
-                        .imageScale(.small)
-                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
-                        .foregroundStyle(.secondary)
-                    configuration.label
-                }
-                .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
-            if configuration.isExpanded {
-                configuration.content
-            }
-        }
-    }
-}
-
 /// The filter at the top of a list.
 struct FilterField: View {
     @Environment(MonogroveTheme.self) private var theme

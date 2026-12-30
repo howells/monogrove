@@ -19,7 +19,7 @@ struct PackagesView: View {
                     PackagePageView(coordinator: coordinator, page: page)
                         .id(page.name)
                 } else {
-                    ContentUnavailableView("No package selected", image: "LucideSearch")
+                    EmptyNotice(title: "No package selected")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,19 +76,13 @@ private struct PackageSidebar: View {
     private var isSearching: Bool { !state.search.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private var empty: some View {
-        ContentUnavailableView {
-            Text(isSearching ? "No packages match “\(state.search)”" : emptyTitle)
-                .font(MonogroveTypography.sectionTitle)
-        } actions: {
+        EmptyNotice(title: isSearching ? "No packages match “\(state.search)”" : emptyTitle) {
             if isSearching {
                 Button("Clear filter") { state.search = "" }
-                    .buttonStyle(MonogroveButtonStyle())
             } else if state.filter != .all {
                 Button("Show all packages") { coordinator.showPackages(.all) }
-                    .buttonStyle(MonogroveButtonStyle())
             }
         }
-        .frame(maxHeight: .infinity)
     }
 
     private var emptyTitle: String {

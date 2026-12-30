@@ -185,28 +185,21 @@ private struct ProjectTable: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .frame(height: MonogroveMetrics.Projects.noticeHeight)
+        .frame(height: MonogroveMetrics.Layout.noticeHeight)
         .background(theme.accentSoft)
         .accessibilityElement(children: .combine)
     }
 
     private func empty(scope: ProjectScope, overview: ProjectOverview) -> some View {
-        ContentUnavailableView {
-            Text(isSearching ? "No projects match “\(state.search)”" : scope == .starred ? "No starred projects" : "No projects found")
-                .font(MonogroveTypography.detailTitle)
-        } actions: {
+        EmptyNotice(title: isSearching ? "No projects match “\(state.search)”" : scope == .starred ? "No starred projects" : "No projects found") {
             if isSearching {
                 Button("Clear filter") { state.search = "" }
-                    .buttonStyle(MonogroveButtonStyle())
             } else if scope == .starred {
                 Button("Show all \(snapshot.repositories.count) projects") { state.chosenScope = .all }
-                    .buttonStyle(MonogroveButtonStyle())
             } else {
                 Button("Choose projects folder…") { Task { await coordinator.chooseRoot() } }
-                    .buttonStyle(MonogroveButtonStyle())
             }
         }
-        .frame(maxHeight: .infinity)
     }
 
     private var isSearching: Bool { !state.search.trimmingCharacters(in: .whitespaces).isEmpty }

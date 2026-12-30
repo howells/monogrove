@@ -65,8 +65,8 @@ struct RootView: View {
         case .ready:
             WorkspaceView(coordinator: coordinator)
         case .failed(let message):
-            FailureView(message: message) {
-                Task { await coordinator.launch() }
+            EmptyNotice(title: "Monogrove couldn’t load", detail: message) {
+                Button("Try again") { Task { await coordinator.launch() } }
             }
         }
     }
@@ -223,23 +223,6 @@ private struct LoadingView: View {
         .onChange(of: reduceMotion) { _, shouldReduceMotion in
             isBreathing = !shouldReduceMotion
         }
-    }
-}
-
-private struct FailureView: View {
-    let message: String
-    let retry: () -> Void
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Monogrove couldn’t load", systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try again", action: retry)
-                .buttonStyle(MonogroveButtonStyle())
-        }
-        .accessibilityElement(children: .contain)
     }
 }
 

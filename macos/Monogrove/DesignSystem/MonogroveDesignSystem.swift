@@ -36,6 +36,7 @@ enum MonogroveMetrics {
         static let headerHeight: CGFloat = 51
         /// With its divider, the same height as the titlebar.
         static let footerHeight: CGFloat = 47
+        static let noticeHeight: CGFloat = 40
         /// Space between a divider and the first or last row of a list.
         static let listInset: CGFloat = 8
     }
@@ -68,7 +69,6 @@ enum MonogroveMetrics {
         static let standardRadius: CGFloat = 6
         static let compactRadius: CGFloat = 5
         static let selectedSegmentRadius: CGFloat = 4
-        static let statusDotSize: CGFloat = 6
     }
 
     enum Projects {
@@ -79,7 +79,6 @@ enum MonogroveMetrics {
         /// Where a version starts under its package's star.
         static let packageInset: CGFloat = 20
         static let versionWidth: CGFloat = 50
-        static let noticeHeight: CGFloat = 40
     }
 
     enum Prompt {
@@ -98,10 +97,6 @@ enum MonogroveMetrics {
         static let numberWidth: CGFloat = 28
     }
 
-    enum Banner {
-        static let updateMinimumHeight: CGFloat = 38
-        static let diagnosticsVerticalInset: CGFloat = 7
-    }
 }
 
 /// Text is regular. Medium marks titles, headings and headline facts. Only the
@@ -116,7 +111,6 @@ enum MonogroveTypography {
     static let heading = Font.monogrove(size: 12, weight: .medium)
     static let packageName = Font.monogrove(size: 12.5)
     static let body = Font.monogrove(size: 12)
-    static let metadata = Font.monogrove(size: 12)
     /// Sentences to be read.
     static let reading = Font.monogrove(size: 13)
     static let compact = Font.monogrove(size: 11.5)

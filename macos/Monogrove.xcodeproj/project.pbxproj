@@ -16,6 +16,7 @@
 		1B2BEE8688FB7968FF6DC01E /* plan-1280-dark.png in Resources */ = {isa = PBXBuildFile; fileRef = A415E2CD301A4737BFAA6CEF /* plan-1280-dark.png */; };
 		1FD34FD35FEF58762ED96D22 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EEA13BD7AAB7E5F3C54528 /* RootView.swift */; };
 		22F3F79F2D9021AEEF97D62D /* StateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 381BC9C6DE3C648321D01EC8 /* StateTests.swift */; };
+		23AF50BBFBEAFEA61A97D47E /* EmptyNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8CFD0CEB31071F8665FDAD9 /* EmptyNotice.swift */; };
 		2ACF0D1FD486097AD26B9FE2 /* plan-1040-light.png in Resources */ = {isa = PBXBuildFile; fileRef = 45358C2D1AA425F822D6651C /* plan-1040-light.png */; };
 		2C7CD0907744AD2B392A4BB3 /* HelperSecurity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CA77613C73E00D61BC35E5 /* HelperSecurity.swift */; };
 		2FB7E22DB700037E67B9B2F7 /* PackagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43F2302F95AE618E90BF815 /* PackagesTests.swift */; };
@@ -181,6 +182,7 @@
 		C9E294923A0D48C79C988756 /* PromptPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptPane.swift; sourceTree = "<group>"; };
 		D24CB4050E7FE9A1DA340FBC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		D7EBF4849F1AC42C19C75A8B /* MonogroveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MonogroveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D8CFD0CEB31071F8665FDAD9 /* EmptyNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyNotice.swift; sourceTree = "<group>"; };
 		DA8E9B7BB241FCDAA65E2F30 /* progress-1280-light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "progress-1280-light.png"; sourceTree = "<group>"; };
 		DCF52041AD76E5436B842DD2 /* WorkspaceBanners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceBanners.swift; sourceTree = "<group>"; };
 		DDEF6AFB04B83276BD402C19 /* PackageTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackageTableView.swift; sourceTree = "<group>"; };
@@ -258,6 +260,7 @@
 		57D3E69A4AECBFD332C059E0 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				D8CFD0CEB31071F8665FDAD9 /* EmptyNotice.swift */,
 				D24CB4050E7FE9A1DA340FBC /* OnboardingView.swift */,
 				10D27B30EB3A93A9AC9FE741 /* PackagesView.swift */,
 				DDEF6AFB04B83276BD402C19 /* PackageTableView.swift */,
@@ -611,6 +614,7 @@
 				76BF12FFC0CAA95DDF921C87 /* AppState.swift in Sources */,
 				51CF25F34B65127C2BDAEB39 /* CoreClient.swift in Sources */,
 				604CC702F61BB827B035278F /* DesktopModels.swift in Sources */,
+				23AF50BBFBEAFEA61A97D47E /* EmptyNotice.swift in Sources */,
 				2C7CD0907744AD2B392A4BB3 /* HelperSecurity.swift in Sources */,
 				59539AA6422CC25C77A774E0 /* JSONValue.swift in Sources */,
 				F1B80786E6AA871109B6455B /* MonogroveApp.swift in Sources */,

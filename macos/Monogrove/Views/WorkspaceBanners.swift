@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// A strip under the title bar for something the whole window should know.
+private struct Banner<Action: View>: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    let text: String
+    @ViewBuilder let action: Action
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text)
+                .font(MonogroveTypography.reading)
+                .foregroundStyle(theme.ink)
+            Spacer(minLength: 0)
+            action
+        }
+        .padding(.horizontal, MonogroveMetrics.Layout.edge)
+        .frame(height: MonogroveMetrics.Layout.noticeHeight)
+    }
+}
+
 struct UpdateBanner: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -7,92 +27,67 @@ struct UpdateBanner: View {
     let coordinator: AppCoordinator
 
     var body: some View {
-        HStack(spacing: MonogroveMetrics.Layout.iconGap) {
-            Image(systemName: "arrow.down.app")
-                .frame(width: MonogroveMetrics.Layout.iconColumn)
-                .accessibilityHidden(true)
-            Text("Monogrove \(update.version) is available.")
-                .font(MonogroveTypography.body)
-            Spacer()
-            updateAction
-                .buttonStyle(MonogroveButtonStyle())
+        Banner(text: "Monogrove \(update.version) is available") {
+            if coordinator.installedViaHomebrew {
+                Button("Copy Homebrew command", action: coordinator.copyHomebrewUpdateCommand)
+                    .accessibilityHint("Copies brew upgrade --cask monogrove.")
+            } else {
+                Button("Download update") { coordinator.openApprovedURL(update.downloadUrl) }
+                    .accessibilityHint("Opens the download link in your browser.")
+            }
         }
-        .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .frame(minHeight: MonogroveMetrics.Banner.updateMinimumHeight)
+        .buttonStyle(MonogroveButtonStyle())
         .background(theme.accentSoft)
         .accessibilityElement(children: .contain)
     }
-
-    @ViewBuilder
-    private var updateAction: some View {
-        if coordinator.installedViaHomebrew {
-            Button(
-                "Copy Homebrew command",
-                action: coordinator.copyHomebrewUpdateCommand
-            )
-            .accessibilityHint("Copies brew upgrade --cask monogrove.")
-        } else {
-            Button("Download update", action: openUpdate)
-                .accessibilityHint(
-                    "Opens the download link in your browser."
-                )
-        }
-    }
-
-    private func openUpdate() {
-        coordinator.openApprovedURL(update.downloadUrl)
-    }
 }
 
-struct WorkspaceDiagnosticsBanner: View {
+/// The checks that failed in the last scan, which open to say why.
+struct FailedChecksBanner: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let snapshot: Snapshot
-
-    private var details: [RegistryErrorDetail] {
-        (snapshot.registryErrorDetails ?? [])
-            + (snapshot.advisoryErrorDetails ?? [])
-    }
+    @Binding var isOpen: Bool
 
     var body: some View {
-        DisclosureGroup {
-            if details.isEmpty {
-                Text("Some package checks could not be completed. Rescan to try again.")
-                    .font(MonogroveTypography.compact)
-            } else {
-                ForEach(details) { detail in
-                    DiagnosticDetail(detail: detail)
+        let details = (snapshot.registryErrorDetails ?? []) + (snapshot.advisoryErrorDetails ?? [])
+        VStack(spacing: 0) {
+            Banner(text: "\(TextFormat.count(snapshot.registryErrors + snapshot.advisoryErrors, "package check")) failed. Rescan to try again.") {
+                if !details.isEmpty {
+                    Button(isOpen ? "Hide details" : "Show details") { isOpen.toggle() }
+                        .buttonStyle(.plain)
+                        .font(MonogroveTypography.reading)
+                        .foregroundStyle(theme.accentInk)
                 }
             }
-        } label: {
-            let errorCount = snapshot.registryErrors + snapshot.advisoryErrors
-            Label {
-                Text("\(TextFormat.count(errorCount, "package check")) failed")
-                    .foregroundStyle(theme.secondaryInk)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(theme.severityGraphic(.major))
+            if isOpen {
+                // Offline, every check fails.
+                if details.count > 6 {
+                    ScrollView { rows(details) }
+                        .frame(height: 150)
+                } else {
+                    rows(details)
+                }
             }
-            .font(MonogroveTypography.compact)
         }
-        .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .padding(.vertical, MonogroveMetrics.Banner.diagnosticsVerticalInset)
         .background(theme.secondarySurface)
-        .accessibilityHint("Expand to review package check errors.")
     }
-}
 
-private struct DiagnosticDetail: View {
-    let detail: RegistryErrorDetail
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(detail.package)
-                .font(.monogrove(size: 11.5, weight: .semibold))
-            Text(detail.reason)
-                .font(MonogroveTypography.control)
+    private func rows(_ details: [RegistryErrorDetail]) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 24, verticalSpacing: 6) {
+            ForEach(details) { detail in
+                GridRow {
+                    Text(detail.package)
+                        .foregroundStyle(theme.ink)
+                    Text(TextFormat.sentence(detail.reason))
+                        .foregroundStyle(theme.secondaryInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
+        .font(MonogroveTypography.body)
+        .textSelection(.enabled)
+        .padding(.horizontal, MonogroveMetrics.Layout.edge)
+        .padding(.bottom, 12)
     }
 }

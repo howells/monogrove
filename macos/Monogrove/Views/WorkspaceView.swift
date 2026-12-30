@@ -14,7 +14,7 @@ struct WorkspaceView: View {
             }
             if let snapshot = coordinator.workspace.snapshot,
                snapshot.registryErrors + snapshot.advisoryErrors > 0 {
-                WorkspaceDiagnosticsBanner(snapshot: snapshot)
+                FailedChecksBanner(snapshot: snapshot, isOpen: Bindable(coordinator.workspace).showsFailedChecks)
                 Divider()
             }
             switch coordinator.pane {

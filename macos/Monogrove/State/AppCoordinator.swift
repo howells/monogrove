@@ -87,8 +87,30 @@ final class AppCoordinator {
         case "rescanning":
             workspace.loadProgress = LoadProgress(done: 413, total: 827)
             workspace.phase = .loading
+        case "couldnt-load":
+            workspace.snapshot = nil
+            workspace.phase = .failed("Monogrove’s helper is missing. Reinstall Monogrove to restore it.")
         case "projects", "projects-unstarred":
             choosePane(.projects)
+        case "projects-ignored":
+            workspace.snapshot = PreviewFixtures.unfinished(sample)
+            projects.chosenScope = .all
+            projects.search = "o"
+            if let ignored = workspace.snapshot?.repositories.first(where: { $0.mark == .ignored }) {
+                projects.open(ignored, starredPackages: sample.starredPackages)
+            }
+        case "projects-none":
+            projects.search = "warehouse"
+        case "banners":
+            workspace.snapshot = PreviewFixtures.unfinished(sample)
+            workspace.showsFailedChecks = true
+            workspace.updateInfo = AppUpdateInfo(
+                version: "1.2.0", releaseNotesHtml: "", downloadUrl: "https://monogrove.com", downloadSizeBytes: 1,
+                publishedAt: "2026-12-02T00:00:00Z", minimumOsVersion: nil
+            )
+            if let unchecked = workspace.snapshot?.repositories.first(where: { $0.latestUnknown != nil }) {
+                projects.open(unchecked, starredPackages: sample.starredPackages)
+            }
         case "projects-open":
             if let first = sample.repositories.first { projects.open(first, starredPackages: sample.starredPackages) }
         case "prompt", "prompt-empty", "prompt-project", "prompt-several":
@@ -114,6 +136,14 @@ final class AppCoordinator {
         case "package-installed":
             choosePane(.packages)
             selectPackage("form-data")
+        case "package-unchecked":
+            workspace.snapshot = PreviewFixtures.unfinished(sample)
+            choosePane(.packages)
+            showPackages(.all)
+            selectPackage("dotenv")
+        case "packages-none":
+            choosePane(.packages)
+            packages.search = "warehouse"
         case "package-skipped":
             choosePane(.packages)
             showPackages(.skipped)

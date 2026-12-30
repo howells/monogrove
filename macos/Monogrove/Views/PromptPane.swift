@@ -111,19 +111,7 @@ struct PromptPane: View {
     }
 
     private func notice(_ title: String, _ detail: String?) -> some View {
-        VStack(spacing: 8) {
-            Text(title)
-                .font(MonogroveTypography.pageHeading)
-                .foregroundStyle(theme.ink)
-            if let detail {
-                Text(detail)
-                    .font(MonogroveTypography.reading)
-                    .foregroundStyle(theme.secondaryInk)
-                    .textSelection(.enabled)
-            }
-        }
-        .multilineTextAlignment(.center)
-        .padding(MonogroveMetrics.Prompt.pageInset)
+        EmptyNotice(title: title, detail: detail)
     }
 }
 

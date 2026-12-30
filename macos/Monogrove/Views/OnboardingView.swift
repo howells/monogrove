@@ -33,7 +33,7 @@ struct OnboardingView: View {
             Button {
                 Task { await coordinator.chooseRoot() }
             } label: {
-                Label("Choose a folder…", systemImage: "folder.badge.plus")
+                Text("Choose a folder…")
             }
             .buttonStyle(MonogroveButtonStyle(kind: coordinator.suggestedRoots.isEmpty ? .primary : .secondary))
             .accessibilityHint("Opens a folder picker.")

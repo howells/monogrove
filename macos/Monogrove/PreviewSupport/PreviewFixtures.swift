@@ -30,6 +30,38 @@ enum PreviewFixtures {
         )
     }
 
+    /// The same folder after a scan with failed checks and some projects ignored.
+    static func unfinished(_ sample: Snapshot) -> Snapshot {
+        var snapshot = sample
+        let offline = "registry.npmjs.org didn’t answer in time"
+        for index in snapshot.repositories.indices {
+            switch snapshot.repositories[index].name {
+            case "lighthouse-tours":
+                snapshot.repositories[index].latestUnknown = 2
+                snapshot.repositories[index].securityGaps = ["No lockfile"]
+            case "coastal-walks", "zine-fair", "tram-board":
+                snapshot.repositories[index].mark = .ignored
+            default: break
+            }
+        }
+        if let index = snapshot.packages.firstIndex(where: { $0.name == "dotenv" }) {
+            snapshot.packages[index].checks = snapshot.packages[index].versionSpread.flatMap { usage in
+                usage.projects.map {
+                    DependencyCheck(
+                        project: $0, version: usage.version, registry: checked,
+                        advisory: CheckOutcome(
+                            status: "skipped", reason: "you are signed in to the package registry, so the name may be private", lastAttempt: nil, lastSuccess: nil, stale: false
+                        ),
+                        drift: "minor", securitySeverity: nil
+                    )
+                }
+            }
+        }
+        snapshot.registryErrors = 2
+        snapshot.registryErrorDetails = [.init(package: "@acme/schema", reason: offline), .init(package: "react", reason: offline)]
+        return snapshot
+    }
+
     // MARK: Updating typescript
 
     static let updatePlan = UpdatePlan(
