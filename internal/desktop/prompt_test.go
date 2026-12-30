@@ -173,6 +173,16 @@ func TestTheReleaseNotesToReadAreNamed(t *testing.T) {
 	}
 }
 
+func TestTheInstructionForAnInstalledPackageFitsHowManyThereAre(t *testing.T) {
+	qs := []PromptChange{{Package: "qs", installer: "express"}, {Package: "qs", installer: "@hapi/wreck"}}
+	if got := indirectInstruction(qs); !strings.HasPrefix(got, "Where another package installs it, ") {
+		t.Fatalf("one package: %q", got)
+	}
+	if got := indirectInstruction(append(qs, PromptChange{Package: "zod"})); !strings.HasPrefix(got, "Where another package installs one of these, ") {
+		t.Fatalf("two packages: %q", got)
+	}
+}
+
 func TestInstructionsCanBeAddedReplacedAndTakenOut(t *testing.T) {
 	write := func(chosen map[string]bool) *Prompt {
 		return writePrompt(t, PromptRequest{Task: PromptUpdate, Strategy: StrategyLatest, Packages: []string{"commander"}, Instructions: chosen})

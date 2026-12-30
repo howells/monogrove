@@ -292,6 +292,9 @@ func indirectInstruction(changes []PromptChange) string {
 	case 1:
 		return fmt.Sprintf("%s comes with %s. Update %s, and override %s if that isn't enough.", one.pkg, one.installer, one.installer, one.pkg)
 	}
+	if name, _ := onePackage(changes); name != "" {
+		return "Where another package installs it, update that package, and add an override if that isn't enough."
+	}
 	return "Where another package installs one of these, update that package, and add an override if that isn't enough."
 }
 
