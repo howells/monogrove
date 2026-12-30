@@ -51,6 +51,8 @@ monogrove update <package> --projects <project-a> --strategy security --dry-run 
 
 `prompt` writes a prompt for a coding agent and runs nothing. It asks for the update, or for a report with `--investigate`. `--strategy` is `security`, `currentRange`, `nextMajor` or `latest`, which is the default. `currentRange` installs the newest version that package.json allows, and the package manager may raise the start of the range to it.
 
+`monogrove projects --json` lists what each Git checkout has to update, worst first. `--starred` keeps the projects the user starred. Change stars only when the user asks: `monogrove star package|project <name> --yes`, or `monogrove ignore <project> --yes`. `--remove` undoes either.
+
 `monogrove defer <package> <version> --projects <project-a> --yes` stops suggesting a release, and `--restore` undoes it.
 
 ## Do not

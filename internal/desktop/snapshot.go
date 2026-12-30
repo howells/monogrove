@@ -9,6 +9,7 @@ import (
 	"github.com/howells/monogrove/internal/advisory"
 	"github.com/howells/monogrove/internal/analyzer"
 	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/guidance"
 	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
@@ -38,6 +39,8 @@ type Snapshot struct {
 	Packages          []PackageSpread          `json:"packages"`
 	Projects          []Project                `json:"projects"`
 	AvailableProjects []ProjectListing         `json:"availableProjects"`
+	Repositories      []Repository             `json:"repositories"`
+	StarredPackages   []string                 `json:"starredPackages"`
 	ProjectFilter     []string                 `json:"projectFilter"`
 	RegistryErrors    int                      `json:"registryErrors"`
 	RegistryErrorList []RegistryError          `json:"registryErrorDetails"`
@@ -135,7 +138,7 @@ type VersionUsage struct {
 	Severity string   `json:"severity"`
 }
 
-func NewSnapshot(result *groveapp.LoadResult, projectFilter []string) *Snapshot {
+func NewSnapshot(result *groveapp.LoadResult, projectFilter []string, prefs *config.ReviewPreferences) *Snapshot {
 	projects := make([]Project, 0, len(result.Scan.Projects))
 	for _, project := range result.Scan.Projects {
 		projects = append(projects, Project{
@@ -223,6 +226,8 @@ func NewSnapshot(result *groveapp.LoadResult, projectFilter []string) *Snapshot 
 		Packages:          packages,
 		Projects:          projects,
 		AvailableProjects: available,
+		Repositories:      newRepositories(result, prefs),
+		StarredPackages:   starredPackages(prefs),
 		ProjectFilter:     filter,
 		RegistryErrors:    len(result.RegistryErrors),
 		RegistryErrorList: registryErrors,

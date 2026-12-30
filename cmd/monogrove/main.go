@@ -32,6 +32,9 @@ var version = "dev"
 // folderCommands are the commands that work on a projects folder. The others
 // are in main, because they must also work before a folder is chosen.
 var folderCommands = map[string]func(rootDir string, args []string){
+	"projects":            runProjects,
+	"star":                runStar,
+	"ignore":              runIgnore,
 	"scan":                runScan,
 	"outdated":            runOutdated,
 	"check":               runCheck,

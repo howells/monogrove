@@ -10,6 +10,7 @@ import (
 
 	"github.com/howells/monogrove/internal/advisory"
 	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
 )
@@ -114,7 +115,11 @@ func (s *Service) Load(ctx context.Context, projectFilter []string, progress fun
 	if err != nil {
 		return nil, err
 	}
-	return NewSnapshot(result, projectFilter), nil
+	prefs, err := config.LoadReviewPreferences()
+	if err != nil {
+		return nil, err
+	}
+	return NewSnapshot(result, projectFilter, prefs), nil
 }
 
 // LoadPackages is Load without the release notes, for callers that only plan
@@ -142,6 +147,7 @@ func (s *Service) load(ctx context.Context, projectFilter []string, progress fun
 	}
 
 	if releases {
+		groveapp.LoadCheckouts(ctx, result)
 		groveapp.LoadReleases(ctx, reg, result)
 	}
 	s.storeLoadResult(generation, result, projectFilter)

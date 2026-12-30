@@ -10,3 +10,5 @@
 {"id":"00000000-0000-0000-0000-000000000010","method":"cancel","params":{"requestId":"00000000-0000-0000-0000-000000000003"}}
 {"id":"00000000-0000-0000-0000-000000000011","method":"dryRunUpdate","params":{"package":"react","version":"19.0.0","projects":["alpha"],"strategy":"security"}}
 {"id":"00000000-0000-0000-0000-000000000012","method":"writePrompt","params":{"task":"update","strategy":"latest","packages":["react"],"exceptProjects":["beta"],"exceptInstructions":["commit"],"addedInstructions":["Use a new branch."]}}
+{"id":"00000000-0000-0000-0000-000000000013","method":"starPackage","params":{"package":"react","starred":true}}
+{"id":"00000000-0000-0000-0000-000000000014","method":"markProject","params":{"path":"/Users/example/Sites/alpha","mark":"starred"}}

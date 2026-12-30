@@ -39,6 +39,7 @@ type LoadResult struct {
 	AdvisorySkips  map[string]error
 	Stats          analyzer.OverallStats
 	Spreads        []analyzer.PackageSpread
+	Checkouts      []Checkout // filled in by LoadCheckouts
 }
 
 // Load scans projects, optionally filters to a project subset, fetches

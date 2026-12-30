@@ -12,23 +12,33 @@ type ReviewPreferences struct {
 	Version             int             `json:"version"`
 	AdvisoryPermissions map[string]bool `json:"advisoryPermissions"`
 	ReleaseDeferrals    map[string]bool `json:"releaseDeferrals"`
+	StarredPackages     map[string]bool `json:"starredPackages"`
+	// ProjectMarks has the folders that are starred or ignored.
+	ProjectMarks map[string]ProjectMark `json:"projectMarks"`
 }
+
+// ProjectMark says how much the user cares about a project. It is empty for most.
+type ProjectMark string
+
+const (
+	ProjectStarred ProjectMark = "starred"
+	ProjectIgnored ProjectMark = "ignored"
+)
 
 func LoadReviewPreferences() (*ReviewPreferences, error) {
 	path, err := Path()
 	if err != nil {
 		return nil, err
 	}
-	result := &ReviewPreferences{Version: 1, AdvisoryPermissions: map[string]bool{}, ReleaseDeferrals: map[string]bool{}}
+	result := &ReviewPreferences{Version: 1}
 	body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "review.json"))
-	if os.IsNotExist(err) {
-		return result, nil
+	if err == nil {
+		err = json.Unmarshal(body, result)
+	} else if os.IsNotExist(err) {
+		err = nil
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(body, result); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading saved choices: %w", err)
 	}
 	if result.Version != 1 {
 		return nil, fmt.Errorf("unsupported review preferences version %d", result.Version)
@@ -38,6 +48,12 @@ func LoadReviewPreferences() (*ReviewPreferences, error) {
 	}
 	if result.ReleaseDeferrals == nil {
 		result.ReleaseDeferrals = map[string]bool{}
+	}
+	if result.StarredPackages == nil {
+		result.StarredPackages = map[string]bool{}
+	}
+	if result.ProjectMarks == nil {
+		result.ProjectMarks = map[string]ProjectMark{}
 	}
 	return result, nil
 }

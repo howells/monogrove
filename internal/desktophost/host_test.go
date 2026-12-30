@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,6 +37,7 @@ type fakeService struct {
 	runOnce    sync.Once
 
 	dryRunCalls int
+	marks       []string
 }
 
 func (s *fakeService) RootDir() string {
@@ -74,6 +76,16 @@ func (s *fakeService) Load(ctx context.Context, filter []string, progress func(d
 		}
 	}
 	return &desktop.Snapshot{RootDir: s.RootDir(), ProjectFilter: append([]string(nil), filter...)}, nil
+}
+
+func (s *fakeService) StarPackage(name string, starred bool) error {
+	s.marks = append(s.marks, fmt.Sprint(name, " ", starred))
+	return nil
+}
+
+func (s *fakeService) MarkRepository(_ context.Context, path string, mark config.ProjectMark) (string, error) {
+	s.marks = append(s.marks, path+" "+string(mark))
+	return path, nil
 }
 
 func (s *fakeService) DryRunUpdate(context.Context, desktop.UpdateRequest) (*desktop.UpdatePlan, error) {
@@ -1035,4 +1047,27 @@ func TestAReviewRequestCanBeCancelledWhileAScanRuns(t *testing.T) {
 	}
 	close(service.loadRelease)
 	<-loaded
+}
+
+func TestStarsAreSavedWhileAScanRuns(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	service := &fakeService{root: root}
+	host := New("dev",
+		WithConfig(func() (*config.Config, error) { return &config.Config{RootPath: root}, nil }, func(*config.Config) error { return nil }, nil),
+		WithServiceFactory(func(string) Service { return service }),
+	)
+	host.session.Lock() // as a scan would
+	defer host.session.Unlock()
+	for _, request := range []desktopprotocol.Request{
+		{Method: desktopprotocol.MethodStarPackage, Params: desktopprotocol.StarPackageParams{Package: "react", Starred: true}},
+		{Method: desktopprotocol.MethodMarkProject, Params: desktopprotocol.MarkProjectParams{Path: "/work/web", Mark: "ignored"}},
+	} {
+		if _, err := host.Handle(context.Background(), request, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	if got := strings.Join(service.marks, ", "); got != "react true, /work/web ignored" {
+		t.Error(got)
+	}
 }

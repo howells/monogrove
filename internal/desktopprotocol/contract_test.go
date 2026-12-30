@@ -26,6 +26,8 @@ func TestCheckedInRequestContractCorpus(t *testing.T) {
 		{ID: "00000000-0000-0000-0000-000000000010", Method: MethodCancel, Params: mustRaw(t, CancelParams{RequestID: "00000000-0000-0000-0000-000000000003"})},
 		{ID: "00000000-0000-0000-0000-000000000011", Method: MethodDryRunUpdate, Params: mustRaw(t, UpdateParams{Package: "react", Version: "19.0.0", Projects: []string{"alpha"}, Strategy: "security"})},
 		{ID: "00000000-0000-0000-0000-000000000012", Method: MethodWritePrompt, Params: mustRaw(t, WritePromptParams{Task: "update", Strategy: "latest", Packages: []string{"react"}, ExceptProjects: []string{"beta"}, ExceptInstructions: []string{"commit"}, AddedInstructions: []string{"Use a new branch."}})},
+		{ID: "00000000-0000-0000-0000-000000000013", Method: MethodStarPackage, Params: mustRaw(t, StarPackageParams{Package: "react", Starred: true})},
+		{ID: "00000000-0000-0000-0000-000000000014", Method: MethodMarkProject, Params: mustRaw(t, MarkProjectParams{Path: "/Users/example/Sites/alpha", Mark: "starred"})},
 	}
 	assertCorpus(t, "requests.ndjson", requests)
 }
@@ -52,7 +54,17 @@ func TestCheckedInResponseContractCorpus(t *testing.T) {
 		AvailableProjects: []desktop.ProjectListing{{
 			Name: "alpha", Path: "/Users/example/Sites/alpha", PackageManager: "npm",
 		}},
-		ProjectFilter: []string{}, RegistryErrorList: []desktop.RegistryError{},
+		Repositories: []desktop.Repository{{
+			Name: "alpha", Path: "/Users/example/Sites/alpha", Mark: "starred", InGit: true, LastCommit: 1785412800,
+			Projects: []string{"alpha"},
+			Updates: []desktop.RepositoryUpdate{{
+				Package: "minimist", Severity: "CRITICAL", Versions: []desktop.VersionChange{{From: "1.2.5", To: "1.2.6"}},
+				Projects: []string{"alpha"}, Summary: "Prototype pollution", InstalledBy: "mkdirp",
+			}},
+			LatestUnknown: 1, SecurityGaps: []string{"No lockfile"},
+		}},
+		StarredPackages: []string{"react"},
+		ProjectFilter:   []string{}, RegistryErrorList: []desktop.RegistryError{},
 		AdvisoryErrorList: []desktop.RegistryError{},
 	}
 	responses := []Envelope{
@@ -99,6 +111,8 @@ func TestCheckedInResponseContractCorpus(t *testing.T) {
 			Ending:       "Finish with a list of what changed, what failed and what you skipped.",
 			Text:         "Update react to 19.1.0 in alpha.",
 		})},
+		{ID: "00000000-0000-0000-0000-000000000013", Result: mustRaw(t, EmptyParams{})},
+		{ID: "00000000-0000-0000-0000-000000000014", Result: mustRaw(t, EmptyParams{})},
 	}
 	assertCorpus(t, "responses.ndjson", responses)
 }

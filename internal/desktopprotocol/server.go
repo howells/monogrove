@@ -311,6 +311,25 @@ func decodeMethodParams(method string, raw []byte) (any, error) {
 			return nil, fmt.Errorf("invalid advisory permission parameters")
 		}
 		return AdvisoryPermissionParams{Package: params.Package, Allowed: *params.Allowed}, nil
+	case MethodStarPackage:
+		// A missing answer must not be read as "no".
+		var params struct {
+			Package string `json:"package"`
+			Starred *bool  `json:"starred"`
+		}
+		if err := decodeStrict(raw, &params); err != nil || params.Package == "" || params.Starred == nil {
+			return nil, fmt.Errorf("invalid parameters for %s", method)
+		}
+		return StarPackageParams{Package: params.Package, Starred: *params.Starred}, nil
+	case MethodMarkProject:
+		var params struct {
+			Path string  `json:"path"`
+			Mark *string `json:"mark"`
+		}
+		if err := decodeStrict(raw, &params); err != nil || params.Path == "" || params.Mark == nil {
+			return nil, fmt.Errorf("invalid parameters for %s", method)
+		}
+		return MarkProjectParams{Path: params.Path, Mark: *params.Mark}, nil
 	case MethodLoad:
 		var params LoadParams
 		if err := decodeStrict(raw, &params); err != nil || len(params.ProjectFilter) > MaxCollectionItems {

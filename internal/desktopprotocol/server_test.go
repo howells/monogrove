@@ -563,3 +563,14 @@ func TestAdvisoryPermissionMustSayWhetherItIsAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestAMissingStarIsNotReadAsNo(t *testing.T) {
+	for _, request := range []string{
+		`{"id":"a","method":"starPackage","params":{"package":"react"}}`,
+		`{"id":"a","method":"markProject","params":{"path":"/work/web"}}`,
+	} {
+		if _, err := decodeRequest([]byte(request)); err == nil {
+			t.Errorf("accepted %s", request)
+		}
+	}
+}

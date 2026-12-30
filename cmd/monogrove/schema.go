@@ -26,6 +26,9 @@ func helpText() string {
 
 Usage:
   monogrove                    Open the terminal app
+  monogrove projects [--starred] [--json]  Show what each project has to update
+  monogrove star package|project <name> --yes [--remove]
+  monogrove ignore <project> --yes [--remove]
   monogrove scan [--json]      Scan projects and show summary
   monogrove outdated [--json]  Show all outdated dependencies
   monogrove check <project> [--json]  Check a single project
@@ -120,6 +123,9 @@ func schemaResponse() commandSchemaResponse {
 			{Name: "--root", Type: "string", Description: "Projects folder to scan (overrides saved setting and MONOGROVE_ROOT)."},
 		},
 		Commands: []commandSchemaCommand{
+			{Name: "projects", Description: "What each Git checkout has to update, with its last commit and whether it's starred or ignored.", Flags: append(outputFlags, commandFlag{Name: "--starred", Type: "boolean", Description: "Only starred projects."})},
+			{Name: "star", Description: "Star a package to keep up to date everywhere, or a project to look after.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package|project", Required: true}, {Name: "name", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--remove", Type: "boolean", Description: "Remove the star."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
+			{Name: "ignore", Description: "Ignore a project. It is still scanned.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "project", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--remove", Type: "boolean", Description: "Stop ignoring it."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
 			{Name: "review", Description: "Security findings, release notes and lockfile coverage.", Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--refresh", Type: "boolean", Description: "Ignore cached registry and security results."})},
 			{Name: "prompt", Description: "Write a prompt that asks a coding agent to make these updates; runs nothing. Text even when piped, unless --json.", Arguments: []commandArgument{{Name: "packages (every outdated one when left out)", Required: false}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--strategy", Type: "string", Description: "security, currentRange, nextMajor or latest."}, commandFlag{Name: "--investigate", Type: "boolean", Description: "Ask for a report, with no files changed."})},
 			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},

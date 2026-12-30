@@ -275,6 +275,34 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 			return nil, err
 		}
 		return desktopprotocol.EmptyParams{}, nil
+	case desktopprotocol.MethodStarPackage:
+		params, ok := request.Params.(desktopprotocol.StarPackageParams)
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid starPackage parameters", nil)
+		}
+		service, ok := h.service.(interface{ StarPackage(string, bool) error })
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInternal, "stars unavailable", nil)
+		}
+		if err := service.StarPackage(params.Package, params.Starred); err != nil {
+			return nil, err
+		}
+		return desktopprotocol.EmptyParams{}, nil
+	case desktopprotocol.MethodMarkProject:
+		params, ok := request.Params.(desktopprotocol.MarkProjectParams)
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid markProject parameters", nil)
+		}
+		service, ok := h.service.(interface {
+			MarkRepository(context.Context, string, config.ProjectMark) (string, error)
+		})
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInternal, "stars unavailable", nil)
+		}
+		if _, err := service.MarkRepository(ctx, params.Path, config.ProjectMark(params.Mark)); err != nil {
+			return nil, err
+		}
+		return desktopprotocol.EmptyParams{}, nil
 	case desktopprotocol.MethodLoad:
 		params, ok := request.Params.(desktopprotocol.LoadParams)
 		if !ok {

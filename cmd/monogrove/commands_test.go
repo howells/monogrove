@@ -29,6 +29,9 @@ func TestEveryCommandKnowsItsOwnFields(t *testing.T) {
 		{packageSpreadResponse{}, "worstSeverity"},
 		{checkResponse{}, "health"},
 		{reviewResponse{}, "findings"},
+		{projectsResponse{}, "starredPackages"},
+		{starResponse{}, "starred"},
+		{ignoreResponse{}, "ignored"},
 		{desktop.Prompt{}, "text"},
 		{deferResponse{}, "deferred"},
 		{permissionResponse{}, "allowed"},
@@ -142,5 +145,24 @@ func TestSchemaListsEveryCommand(t *testing.T) {
 	}
 	if !slices.Contains(listed, "config") {
 		t.Error("schema is missing config")
+	}
+}
+
+func TestProjectsSaysWhatEachOneNeeds(t *testing.T) {
+	var out strings.Builder
+	writeProjects(&out, []desktop.Repository{
+		{Name: "garden", Mark: "ignored", Updates: []desktop.RepositoryUpdate{{Package: "qs", Severity: "CRITICAL"}}},
+		{Name: "market", Mark: "starred", Updates: []desktop.RepositoryUpdate{{Package: "qs", Severity: "CRITICAL"}, {Package: "next", Severity: "major"}}},
+		{Name: "museum"},
+		{Name: "offline", LatestUnknown: 2, SecurityGaps: []string{"No lockfile"}},
+	}, []string{"next"})
+	want := `★ market                         1 critical, 2 updates, behind on next
+  museum                         up to date
+  offline                        2 with no latest version found, not fully checked for security problems
+
+1 project ignored, 1 with critical problems.
+`
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }

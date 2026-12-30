@@ -12,6 +12,7 @@ import (
 
 	"github.com/howells/monogrove/internal/analyzer"
 	groveapp "github.com/howells/monogrove/internal/app"
+	"github.com/howells/monogrove/internal/config"
 	"github.com/howells/monogrove/internal/guidance"
 	"github.com/howells/monogrove/internal/registry"
 	"github.com/howells/monogrove/internal/scanner"
@@ -63,7 +64,7 @@ func TestNewSnapshotIncludesRegistryErrorDetails(t *testing.T) {
 		},
 	}
 
-	snapshot := NewSnapshot(result, nil)
+	snapshot := NewSnapshot(result, nil, &config.ReviewPreferences{})
 
 	if snapshot.RegistryErrors != 2 {
 		t.Fatalf("RegistryErrors = %d, want 2", snapshot.RegistryErrors)
@@ -107,7 +108,7 @@ func TestNewSnapshotIncludesDependencyGuidance(t *testing.T) {
 		}},
 	}
 
-	snapshot := NewSnapshot(result, nil)
+	snapshot := NewSnapshot(result, nil, &config.ReviewPreferences{})
 	if len(snapshot.Packages) != 1 {
 		t.Fatalf("Packages length = %d, want 1", len(snapshot.Packages))
 	}
@@ -922,7 +923,7 @@ func TestNewSnapshotIncludesAdvisoryErrorDetails(t *testing.T) {
 		},
 	}
 
-	snapshot := NewSnapshot(result, nil)
+	snapshot := NewSnapshot(result, nil, &config.ReviewPreferences{})
 
 	// The skipped package is not a failure.
 	if snapshot.AdvisoryErrors != 2 {

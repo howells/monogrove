@@ -152,6 +152,20 @@ type AdvisoryPermissionParams struct {
 
 const MethodWritePrompt = "writePrompt"
 const MethodDeferRelease = "deferRelease"
+const MethodStarPackage = "starPackage"
+const MethodMarkProject = "markProject"
+
+type StarPackageParams struct {
+	Package string `json:"package"`
+	Starred bool   `json:"starred"`
+}
+
+// MarkProjectParams has the folder of a repository from the snapshot, and
+// "starred", "ignored" or nothing.
+type MarkProjectParams struct {
+	Path string `json:"path"`
+	Mark string `json:"mark"`
+}
 
 type WritePromptParams struct {
 	Task               string   `json:"task"`

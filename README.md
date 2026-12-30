@@ -22,6 +22,7 @@ This installs the Mac app and the `monogrove` command. You can also [download th
 
 ```sh
 monogrove                                  # open the terminal app
+monogrove projects                         # what each project has to update
 monogrove outdated                         # list outdated packages
 monogrove review                           # security findings and upgrades
 monogrove update zod --all --dry-run       # preview the commands
