@@ -79,26 +79,23 @@ func runPrompt(rootDir string, args []string) {
 // writePrompt covers everything the task could when no package is named.
 func writePrompt(ctx context.Context, service *desktop.Service, request desktop.PromptRequest) (*desktop.Prompt, error) {
 	named := request.Packages
-	request.Packages = nil
-	available, err := service.WritePrompt(ctx, request)
+	prompt, err := service.WritePrompt(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, pkg := range available.Packages {
-		names = append(names, pkg.Name)
-	}
 	for _, name := range named {
-		if !slices.Contains(names, name) {
+		if !slices.ContainsFunc(prompt.Packages, func(p desktop.PromptPackage) bool { return p.Name == name }) {
 			return nil, fmt.Errorf("%s has nothing to %s in these projects with this strategy", name, request.Task)
 		}
 	}
-	if len(names) == 0 {
+	if len(named) > 0 {
+		return prompt, nil
+	}
+	if len(prompt.Packages) == 0 {
 		return nil, errors.New("nothing to " + string(request.Task) + " in these projects with this strategy")
 	}
-	request.Packages = names
-	if len(named) > 0 {
-		request.Packages = named
+	for _, pkg := range prompt.Packages {
+		request.Packages = append(request.Packages, pkg.Name)
 	}
 	return service.WritePrompt(ctx, request)
 }

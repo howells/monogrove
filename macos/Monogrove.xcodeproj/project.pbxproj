@@ -40,6 +40,7 @@
 		6C4671D142075990AFA123B0 /* progress-1280-light.png in Resources */ = {isa = PBXBuildFile; fileRef = DA8E9B7BB241FCDAA65E2F30 /* progress-1280-light.png */; };
 		6CDFBFC82078D349D9251B5A /* VisualBaselineRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B38430E885D8C454BFD8FE1 /* VisualBaselineRecorderTests.swift */; };
 		76BF12FFC0CAA95DDF921C87 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CA3A079D6637099ED6A3F1 /* AppState.swift */; };
+		794B93769408CA115F9C3CAF /* PromptPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9E294923A0D48C79C988756 /* PromptPane.swift */; };
 		79AA869D250EA15AA74DBAAD /* PromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C8AF577862456215987AC2B /* PromptTests.swift */; };
 		7FDDBA50876BC582069C9768 /* onboarding-1280-light.png in Resources */ = {isa = PBXBuildFile; fileRef = C070520D1DA18A21889683B8 /* onboarding-1280-light.png */; };
 		81D892DE3DCED6A2206EB6BC /* CoreClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BAE8195048F0B589F8AEEB /* CoreClientTests.swift */; };
@@ -177,6 +178,7 @@
 		C0715D955DCE70975B15DB04 /* loading-1040-light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "loading-1040-light.png"; sourceTree = "<group>"; };
 		C22364A36A356E4C99980149 /* UpdatePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdatePanel.swift; sourceTree = "<group>"; };
 		C43F2302F95AE618E90BF815 /* PackagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PackagesTests.swift; sourceTree = "<group>"; };
+		C9E294923A0D48C79C988756 /* PromptPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptPane.swift; sourceTree = "<group>"; };
 		D24CB4050E7FE9A1DA340FBC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		D7EBF4849F1AC42C19C75A8B /* MonogroveUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MonogroveUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA8E9B7BB241FCDAA65E2F30 /* progress-1280-light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "progress-1280-light.png"; sourceTree = "<group>"; };
@@ -261,6 +263,7 @@
 				DDEF6AFB04B83276BD402C19 /* PackageTableView.swift */,
 				655F752F8B4C8FD0B62A3092 /* ProjectPanel.swift */,
 				E5C86EAD900F263572DFCD14 /* ProjectsView.swift */,
+				C9E294923A0D48C79C988756 /* PromptPane.swift */,
 				7D99CB0424B65BBA6F20096C /* PromptView.swift */,
 				E4EEA13BD7AAB7E5F3C54528 /* RootView.swift */,
 				5E15CEC657FBEDD58FFB78F7 /* Theme.swift */,
@@ -625,6 +628,7 @@
 				5B549141020F8D0BB8724623 /* ProjectsState.swift in Sources */,
 				84B8C50883D9D4AF9FDA3B4A /* ProjectsView.swift in Sources */,
 				C8407238155D134DBA27C869 /* PromptFixtures.swift in Sources */,
+				794B93769408CA115F9C3CAF /* PromptPane.swift in Sources */,
 				66EC8402F193D93B3C84C4EB /* PromptState.swift in Sources */,
 				CEDFB687285FFBD2B63403C9 /* PromptView.swift in Sources */,
 				8BA3D75EB581C796BEC51ED7 /* ProtocolModels.swift in Sources */,

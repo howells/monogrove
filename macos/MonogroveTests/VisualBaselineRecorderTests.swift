@@ -23,7 +23,7 @@ final class VisualBaselineRecorderTests: XCTestCase {
                 let windows = [
                     "onboarding", "loading", "rescanning", "projects", "projects-open", "projects-unstarred",
                     "package-starred", "package-vulnerable", "package-installed", "package-skipped",
-                    "planning", "plan", "blocked", "progress", "result", "failed", "error", "prompt", "prompt-empty"
+                    "planning", "plan", "blocked", "progress", "result", "failed", "error", "prompt", "prompt-project", "prompt-several", "prompt-empty"
                 ].map { (name: "\($0)-\(width)-\(appearanceName)", window: window(fixture: $0, width: width, appearance: appearance)) }
                     + [(name: "confirm-\(width)-\(appearanceName)", window: confirmation(appearance))]
                 // Controls settle into the appearance over the next main-loop turns,

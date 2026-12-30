@@ -19,41 +19,73 @@ final class PromptTests: XCTestCase {
     func testTheRequestSaysWhatIsLeftOut() {
         let prompt = PromptState(defaults: defaults)
         prompt.packages = ["zod", "react"]
-        prompt.toggle(project: "beta")
-        prompt.toggle(instruction: "commit")
-        prompt.addInstruction("  Use a new branch. ")
+        prompt.toggle(project: "/beta")
+        prompt.include(PromptInstruction(id: "commit", text: "Commit each update."), true)
+        prompt.addOwnInstruction("  Use short names. ")
 
-        XCTAssertEqual(prompt.request, PromptRequest(
+        XCTAssertEqual(prompt.request(in: ["/beta", "/alpha"]), PromptRequest(
             task: .update,
             strategy: .suggested,
             packages: ["react", "zod"],
-            exceptProjects: ["beta"],
-            exceptInstructions: ["commit"],
-            addedInstructions: ["Use a new branch."]
+            projects: ["/alpha", "/beta"],
+            exceptProjects: ["/beta"],
+            instructions: ["commit": true],
+            ownInstructions: ["Use short names."]
         ))
     }
 
     func testInstructionsAreKeptBetweenLaunches() {
         let first = PromptState(defaults: defaults)
-        first.toggle(instruction: "push")
-        first.addInstruction("Use a new branch.")
-        first.addInstruction("Use a new branch.")
+        first.include(PromptInstruction(id: "verify", text: "Run the tests."), false)
+        first.addOwnInstruction("Use short names.")
+        first.addOwnInstruction("Use short names.")
         first.task = .investigate
-        first.addInstruction("Keep it short.")
+        first.addOwnInstruction("Keep it short.")
 
         let second = PromptState(defaults: defaults)
-        XCTAssertEqual(second.exceptInstructions, ["push"])
-        XCTAssertEqual(second.request.addedInstructions, ["Use a new branch."])
+        XCTAssertEqual(second.instructions, ["verify": false])
+        XCTAssertEqual(second.request(in: []).ownInstructions, ["Use short names."])
         second.task = .investigate
-        XCTAssertEqual(second.request.addedInstructions, ["Keep it short."])
-        second.removeInstruction("Keep it short.")
-        XCTAssertEqual(PromptState(defaults: defaults).addedInstructions["investigate"], [])
+        XCTAssertEqual(second.request(in: []).ownInstructions, ["Keep it short."])
+        second.include(PromptInstruction(id: "own:Keep it short.", text: "Keep it short.", isOwn: true), false)
+        XCTAssertEqual(PromptState(defaults: defaults).ownInstructions["investigate"], [])
+    }
+
+    func testPackagesAreGroupedLikeThePackagesTab() {
+        let snapshot = PreviewFixtures.workspace()
+        let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
+        coordinator.workspace.snapshot = snapshot
+        let prompt = coordinator.prompt
+        prompt.receive(PreviewFixtures.prompt(for: coordinator.promptRequest, in: snapshot), for: coordinator.promptRequest)
+
+        let starred = Set(snapshot.starredPackages)
+        let packages = PackageOverview(snapshot: snapshot, scope: .starred)
+        XCTAssertEqual(prompt.groups(starred: starred).map(\.title), packages.sections.map(\.title))
+        XCTAssertEqual(prompt.groups(starred: starred).flatMap(\.items).map(\.name), packages.names)
+        prompt.packageFilter = .starred
+        XCTAssertEqual(prompt.groups(starred: starred).flatMap(\.items).map(\.name), ["@acme/schema", "next", "typescript"])
+        prompt.packageFilter = .security
+        XCTAssertEqual(prompt.groups(starred: starred).map(\.title), ["Critical", "High", "Moderate"])
+    }
+
+    func testThePromptKeepsToTheProjectsOnShow() {
+        let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
+        coordinator.workspace.snapshot = PreviewFixtures.workspace()
+        XCTAssertEqual(coordinator.promptRequest.projects.count, 12)
+        coordinator.projects.chosenScope = .all
+        XCTAssertEqual(coordinator.promptRequest.projects.count, 25)
+
+        coordinator.workspace.snapshot?.repositories[0].mark = .ignored
+        let ignored = "/Users/sample/Sites/market-stalls"
+        XCTAssertFalse(coordinator.promptRequest.projects.contains(ignored))
+        coordinator.openPrompt(.update, strategy: .suggested, packages: ["next"], projects: [ignored])
+        XCTAssertTrue(coordinator.promptRequest.projects.contains(ignored), "a prompt opened from an ignored project must still cover it")
     }
 
     func testOpeningFromAPackageStartsAFreshSelection() {
         let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
         coordinator.prompt.packages = ["zod"]
-        coordinator.prompt.exceptProjects = ["alpha"]
+        coordinator.prompt.exceptProjects = ["/alpha"]
         coordinator.prompt.packageSearch = "zo"
 
         coordinator.openPrompt(.investigate, strategy: .security, packages: ["react"])
@@ -66,23 +98,19 @@ final class PromptTests: XCTestCase {
         XCTAssertEqual(coordinator.prompt.strategy, .security)
     }
 
-    /// Another version of the package can be vulnerable in far more projects.
-    func testOpeningFromAFindingLeavesOutProjectsOnOtherVersions() {
-        func finding(_ version: String, _ projects: [String]) -> ReviewFinding {
-            ReviewFinding(
-                package: "cross-spawn", version: version, severity: "HIGH", advisories: [], fixedIn: ["7.0.6"], installs: projects.count,
-                exposures: projects.map { Exposure(project: $0, path: ["cross-spawn@\(version)"], otherRoutes: 0) },
-                check: CheckOutcome(status: "complete", reason: nil, lastAttempt: nil, lastSuccess: nil, stale: false)
-            )
-        }
+    func testOpeningFromSomeProjectsLeavesTheOthersOut() {
         let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
-        var snapshot = PreviewFixtures.workspace()
-        snapshot.findings = [finding("6.0.5", ["alpha", "beta"]), finding("7.0.3", ["gamma", "delta"])]
-        coordinator.workspace.snapshot = snapshot
+        coordinator.workspace.snapshot = PreviewFixtures.workspace()
+        coordinator.projects.chosenScope = .all
+        coordinator.selectPackage("form-data")
+        coordinator.openPrompt(.update, strategy: .suggested, packages: ["form-data", "zod"], projects: ["/Users/sample/Sites/tide-times"])
+        XCTAssertEqual(coordinator.prompt.exceptProjects, Set(["market-stalls", "bakery-orders", "bike-hire"].map { "/Users/sample/Sites/\($0)" }))
 
-        coordinator.openPrompt(.investigate, strategy: .security, packages: ["cross-spawn"], projects: ["alpha"])
-
-        XCTAssertEqual(coordinator.prompt.exceptProjects, ["beta", "gamma", "delta"])
+        coordinator.selectPackage("typescript")
+        coordinator.toggleProjects(["choir-rota"])
+        coordinator.writePackagePrompt(coordinator.packagePage!)
+        XCTAssertTrue(coordinator.prompt.exceptProjects.contains("/Users/sample/Sites/choir-rota"))
+        XCTAssertFalse(coordinator.prompt.exceptProjects.contains("/Users/sample/Sites/market-stalls"))
     }
 
     func testAnAnswerToAnEarlierTickIsDropped() async throws {

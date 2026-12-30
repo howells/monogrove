@@ -260,7 +260,7 @@ struct ProjectPanel: View {
             Button("Write prompt") {
                 coordinator.openPrompt(
                     .update, strategy: .suggested, packages: state.ticked,
-                    projects: Set(repository.projects), from: origin
+                    projects: [repository.path], from: origin
                 )
             }
             .buttonStyle(MonogroveButtonStyle(kind: .primary))

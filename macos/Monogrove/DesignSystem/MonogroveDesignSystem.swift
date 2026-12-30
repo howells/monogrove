@@ -83,12 +83,19 @@ enum MonogroveMetrics {
     }
 
     enum Prompt {
-        static let projectsWidth: CGFloat = 256
-        /// A checkbox and its gap, so the text beside ticks and the text without
-        /// them share an edge.
-        static let gutter: CGFloat = 28
+        static let packagesWidth: CGFloat = 264
+        static let projectsWidth: CGFloat = 224
         static let countWidth: CGFloat = 24
-        static let starterWidth: CGFloat = 296
+        /// The canvas around the page, and the page's own margin.
+        static let pageMargin: CGFloat = 24
+        static let pageInset: CGFloat = 48
+        static let pageRadius: CGFloat = 8
+        static let lineHeight: CGFloat = 38
+        static let fromWidth: CGFloat = 64
+        static let arrowWidth: CGFloat = 32
+        static let toWidth: CGFloat = 48
+        /// An instruction's number and its gap.
+        static let numberWidth: CGFloat = 28
     }
 
     enum Banner {
@@ -97,16 +104,20 @@ enum MonogroveMetrics {
     }
 }
 
-/// Text is regular. Medium marks titles, headings and headline facts, and nothing
-/// is heavier.
+/// Text is regular. Medium marks titles, headings and headline facts. Only the
+/// prompt's page, which is a document, goes heavier.
 enum MonogroveTypography {
+    static let pageTitle = Font.monogrove(size: 26, weight: .semibold)
+    static let pageHeading = Font.monogrove(size: 15, weight: .semibold)
+    static let pageBody = Font.monogrove(size: 14)
+    static let pageStrong = Font.monogrove(size: 14, weight: .medium)
     static let detailTitle = Font.monogrove(size: 15, weight: .medium)
     static let sectionTitle = Font.monogrove(size: 13, weight: .medium)
     static let heading = Font.monogrove(size: 12, weight: .medium)
     static let packageName = Font.monogrove(size: 12.5)
     static let body = Font.monogrove(size: 12)
     static let metadata = Font.monogrove(size: 12)
-    /// Sentences to be read, such as a prompt.
+    /// Sentences to be read.
     static let reading = Font.monogrove(size: 13)
     static let compact = Font.monogrove(size: 11.5)
     static let control = Font.monogrove(size: 11)

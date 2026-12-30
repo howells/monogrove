@@ -93,10 +93,10 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(coordinator.pane, .projects)
         XCTAssertNil(coordinator.returnPoint)
 
-        coordinator.openPrompt(.update, strategy: .suggested, packages: ["next"], projects: ["bakery-orders"], from: origin)
+        coordinator.openPrompt(.update, strategy: .suggested, packages: ["next"], projects: ["/Users/sample/Sites/bakery-orders"], from: origin)
         XCTAssertEqual(coordinator.returnPoint, origin)
-        XCTAssertFalse(coordinator.prompt.exceptProjects.contains("bakery-orders"))
-        XCTAssertTrue(coordinator.prompt.exceptProjects.isSuperset(of: ["market-stalls", "tide-times"]))
+        XCTAssertFalse(coordinator.prompt.exceptProjects.contains("/Users/sample/Sites/bakery-orders"))
+        XCTAssertTrue(coordinator.prompt.exceptProjects.isSuperset(of: ["/Users/sample/Sites/market-stalls", "/Users/sample/Sites/choir-rota"]))
         coordinator.choosePane(.prompt)
         XCTAssertNil(coordinator.returnPoint)
     }

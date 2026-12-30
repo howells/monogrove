@@ -317,15 +317,18 @@ struct ReleaseEvidence: Codable, Equatable, Sendable, Identifiable {
     var id: String { package + "@" + version }
 }
 
-/// A prompt from the helper, in parts so each line can be ticked. `text` is what
-/// gets copied, and is empty when nothing is chosen.
+/// A prompt from the helper, in parts so the page can lay it out. `text` is the same
+/// in Markdown for copying, and is empty when nothing is chosen.
 struct WrittenPrompt: Codable, Equatable, Sendable {
     let packages: [PromptPackage]
     let projects: [PromptProject]
     let title: String
-    let scope: String
     let folders: [PromptFolder]
+    let heading: String
     let instructions: [PromptInstruction]
+    /// Standard instructions that could be added.
+    let suggestions: [PromptInstruction]
+    let endingHeading: String
     let ending: String
     let text: String
 
@@ -344,25 +347,29 @@ struct PromptPackage: Codable, Equatable, Sendable, Identifiable {
 }
 struct PromptProject: Codable, Equatable, Sendable, Identifiable {
     let name: String
-    let changes: Int
-    var id: String { name }
+    let path: String
+    var id: String { path }
 }
 struct PromptFolder: Codable, Equatable, Sendable, Identifiable {
+    let name: String
     let path: String
+    /// The path as the prompt writes it.
+    let folder: String
     let changes: [PromptChange]
     var id: String { path }
 }
 struct PromptChange: Codable, Equatable, Sendable {
     let package: String
-    let projects: [String]
-    let versions: String
-    let note: String?
+    var from: String?
+    var to: String?
+    var note: String?
 }
 struct PromptInstruction: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let text: String
-    let included: Bool
-    var isAdded: Bool { id.hasPrefix("added:") }
+    var isOwn: Bool?
+    /// The instruction that goes when this one is added.
+    var replaces: String?
 }
 
 struct ObservedDependency: Codable, Equatable, Sendable { let project: String; let version: String; let advisoryStatus: String; let remainingAdvisories: [String]? }

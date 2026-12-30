@@ -168,12 +168,13 @@ type MarkProjectParams struct {
 }
 
 type WritePromptParams struct {
-	Task               string   `json:"task"`
-	Strategy           string   `json:"strategy"`
-	Packages           []string `json:"packages"`
-	ExceptProjects     []string `json:"exceptProjects"`
-	ExceptInstructions []string `json:"exceptInstructions"`
-	AddedInstructions  []string `json:"addedInstructions"`
+	Task            string          `json:"task"`
+	Strategy        string          `json:"strategy"`
+	Packages        []string        `json:"packages"`
+	Projects        []string        `json:"projects,omitempty"`
+	ExceptProjects  []string        `json:"exceptProjects"`
+	Instructions    map[string]bool `json:"instructions"`
+	OwnInstructions []string        `json:"ownInstructions"`
 }
 
 type DeferReleaseParams struct {

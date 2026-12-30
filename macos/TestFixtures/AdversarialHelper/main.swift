@@ -284,7 +284,7 @@ func promptResponse(for request: [String: Any]) -> Data {
     }
     usleep(20_000)
     return encoded(["id": id, "result": [
-        "packages": [], "projects": [], "title": "", "scope": "", "folders": [], "instructions": [], "ending": "",
+        "packages": [], "projects": [], "title": "", "folders": [], "heading": "", "instructions": [], "suggestions": [], "endingHeading": "", "ending": "",
         "text": packages.joined(separator: " ")
     ]])
 }

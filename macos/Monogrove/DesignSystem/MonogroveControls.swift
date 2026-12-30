@@ -124,8 +124,6 @@ struct QuietMenu<Value: Hashable>: View {
     let options: [(title: String, value: Value)]
     @Binding var selection: Value
     var counts: [Value: Int] = [:]
-    /// Sets the first option apart, when it means "no filter".
-    var dividesFirst = false
 
     private var title: String { options.first { $0.value == selection }?.title ?? "" }
 
@@ -134,7 +132,6 @@ struct QuietMenu<Value: Hashable>: View {
             Picker(accessibilityLabel, selection: $selection) {
                 ForEach(options, id: \.value) { option in
                     Text(option.title).badge(counts[option.value] ?? 0).tag(option.value)
-                    if dividesFirst, option.value == options.first?.value { Divider() }
                 }
             }
             .pickerStyle(.inline)

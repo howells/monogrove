@@ -51,6 +51,26 @@ extension Repository {
     }
 }
 
+/// Packages in the order both lists show them: security problems, then starred
+/// packages, then the size of the change.
+struct PackageGroup<Item> {
+    let title: String
+    /// The colour of its alert square, for a security problem.
+    let tone: Severity?
+    let items: [Item]
+
+    static func groups(_ items: [Item], starred: Set<String>, name: (Item) -> String, level: (Item) -> UpdateLevel) -> [PackageGroup] {
+        let items = items.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        func isStarred(_ item: Item) -> Bool { starred.contains(name(item)) && !level(item).isVulnerability }
+        let byLevel = Dictionary(grouping: items.filter { !isStarred($0) }, by: level)
+        let levels = UpdateLevel.allCases.reversed()
+        let groups = levels.filter(\.isVulnerability).map { PackageGroup(title: $0.title, tone: $0.tone, items: byLevel[$0] ?? []) }
+            + [PackageGroup(title: "Starred", tone: nil, items: items.filter(isStarred))]
+            + levels.filter { !$0.isVulnerability }.map { PackageGroup(title: $0.title, tone: nil, items: byLevel[$0] ?? []) }
+        return groups.filter { !$0.items.isEmpty }
+    }
+}
+
 /// The Packages tab's list, in its groups and order.
 struct PackageOverview {
     struct Section: Identifiable, Equatable {
@@ -102,20 +122,14 @@ struct PackageOverview {
         }
         switch filter {
         case .behind:
-            let starred = Set(snapshot.starredPackages)
-            let isStarred = { (name: String) in starred.contains(name) && behind[name]?.level.isVulnerability == false }
-            func section(_ title: String, tone: Severity? = nil, _ names: some Sequence<String>) -> Section? {
-                let rows = rows(names) { name in
+            sections = PackageGroup.groups(
+                behind.keys.filter(matches), starred: Set(snapshot.starredPackages), name: { $0 }, level: { behind[$0]?.level ?? .unknown }
+            ).map { group in
+                Section(title: group.title, tone: group.tone, rows: group.items.map { name in
                     let count = behind[name]?.projects ?? 0
-                    return PackageRow(name: name, value: "\(count)", detail: "\(title), \(count == 1 ? "1 project" : "\(count) projects") behind")
-                }
-                return rows.isEmpty ? nil : Section(title: title, tone: tone, rows: rows)
+                    return PackageRow(name: name, value: "\(count)", detail: "\(group.title), \(count == 1 ? "1 project" : "\(count) projects") behind")
+                })
             }
-            let grouped = Dictionary(grouping: behind.keys.filter { !isStarred($0) }) { behind[$0]?.level ?? .unknown }
-            let levels = UpdateLevel.allCases.reversed()
-            sections = levels.filter(\.isVulnerability).compactMap { section($0.title, tone: $0.tone, grouped[$0] ?? []) }
-                + [section("Starred", behind.keys.filter(isStarred))].compactMap { $0 }
-                + levels.filter { !$0.isVulnerability }.compactMap { section($0.title, grouped[$0] ?? []) }
         case .worthReplacing, .skipped, .all:
             let rows = switch filter {
             case .worthReplacing: rows(replaceable, usage)

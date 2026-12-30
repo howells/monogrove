@@ -387,7 +387,10 @@ struct PromptRequest: Codable, Equatable, Sendable {
     let task: PromptTask
     let strategy: UpdateStrategy
     let packages: [String]
+    /// The folders of the projects to choose from.
+    let projects: [String]
     let exceptProjects: [String]
-    let exceptInstructions: [String]
-    let addedInstructions: [String]
+    /// Which standard instructions were added or taken out, by ID.
+    let instructions: [String: Bool]
+    let ownInstructions: [String]
 }

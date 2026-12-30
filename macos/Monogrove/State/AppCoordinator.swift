@@ -91,11 +91,22 @@ final class AppCoordinator {
             choosePane(.projects)
         case "projects-open":
             if let first = sample.repositories.first { projects.open(first, starredPackages: sample.starredPackages) }
-        case "prompt", "prompt-empty":
-            choosePane(.prompt)
-            let isEmpty = fixture == "prompt-empty"
-            prompt.packages = isEmpty ? [] : PreviewFixtures.promptPackages
-            prompt.receive(isEmpty ? PreviewFixtures.emptyPrompt : PreviewFixtures.prompt, for: prompt.request)
+        case "prompt", "prompt-empty", "prompt-project", "prompt-several":
+            let project = sample.repositories.first { $0.name == "market-stalls" }
+            switch fixture {
+            case "prompt":
+                openPrompt(.update, strategy: .suggested, packages: ["@acme/schema"])
+            case "prompt-project":
+                openPrompt(
+                    .update, strategy: .suggested, packages: ["minimist", "form-data", "jsonwebtoken", "@acme/schema", "next", "typescript"],
+                    projects: Set([project?.path].compactMap { $0 }), from: ReturnPoint(pane: .projects, title: "market-stalls")
+                )
+            case "prompt-several":
+                openPrompt(.update, strategy: .suggested, packages: ["@acme/schema", "next", "jsonwebtoken"])
+            default:
+                choosePane(.prompt)
+            }
+            prompt.receive(PreviewFixtures.prompt(for: promptRequest, in: sample), for: promptRequest)
         case "packages":
             choosePane(.packages)
         case "package-vulnerable":
@@ -203,28 +214,41 @@ final class AppCoordinator {
         }
     }
 
-    /// Opens the Prompt tab with these packages chosen, in the given projects or in
-    /// all of their own.
+    /// Opens the Prompt tab with these packages chosen, in the projects with these
+    /// folders or in all of their own.
     func openPrompt(_ task: PromptTask, strategy: UpdateStrategy, packages: Set<String>, projects: Set<String>? = nil, from origin: ReturnPoint? = nil) {
         prompt.task = task
         prompt.strategy = strategy
         prompt.packages = packages
-        prompt.exceptProjects = projects.map(projectsUsing(packages).subtracting) ?? []
+        prompt.namedProjects = projects ?? []
+        prompt.exceptProjects = projects.map(foldersUsing(packages).subtracting) ?? []
+        prompt.packageFilter = .all
         prompt.packageSearch = ""
         prompt.projectSearch = ""
         follow(to: .prompt, from: origin)
     }
 
     /// Every project with any version of the packages, whether or not it lists them.
-    private func projectsUsing(_ packages: Set<String>) -> Set<String> {
+    private func foldersUsing(_ packages: Set<String>) -> Set<String> {
         guard let snapshot = workspace.snapshot else { return [] }
         let listed = snapshot.packages.filter { packages.contains($0.name) }.flatMap(\.versionSpread).flatMap(\.projects)
         let exposed = (snapshot.findings ?? []).filter { packages.contains($0.package) }.flatMap(\.exposures).map(\.project)
-        return Set(listed + exposed)
+        return folders(of: Set(listed + exposed))
+    }
+
+    private func folders(of projects: Set<String>) -> Set<String> {
+        Set(repositories.filter { !projects.isDisjoint(with: $0.projects) }.map(\.path))
+    }
+
+    /// The prompt for what is ticked, in the projects the title bar shows. One opened
+    /// from an ignored project still covers it.
+    var promptRequest: PromptRequest {
+        let shown = Set(workspace.snapshot?.repositories(in: projectScope).map(\.path) ?? [])
+        return prompt.request(in: shown.union(prompt.namedProjects))
     }
 
     func writePrompt() async {
-        let request = prompt.request
+        let request = promptRequest
         guard prompt.writtenFor != request else {
             prompt.errorMessage = nil
             return
@@ -233,9 +257,9 @@ final class AppCoordinator {
         do {
             let written: WrittenPrompt = try await client.request(.writePrompt, params: request)
             // A later tick has its own request on the way.
-            if prompt.request == request { prompt.receive(written, for: request) }
+            if promptRequest == request { prompt.receive(written, for: request) }
         } catch {
-            if prompt.request == request, !Task.isCancelled { prompt.errorMessage = error.localizedDescription }
+            if promptRequest == request, !Task.isCancelled { prompt.errorMessage = error.localizedDescription }
         }
     }
 
@@ -243,15 +267,10 @@ final class AppCoordinator {
     /// written up. Reports whether it did.
     func copyPrompt() async -> Bool {
         await writePrompt()
-        guard prompt.writtenFor == prompt.request, let text = prompt.written?.text, !text.isEmpty else { return false }
+        guard prompt.writtenFor == promptRequest, let text = prompt.written?.text, !text.isEmpty else { return false }
         copyToPasteboard(text)
         announceOnce(key: "prompt-copy-\(text.hashValue)", message: "Prompt copied.")
         return true
-    }
-
-    /// Packages with a security fix that could go in a prompt.
-    var fixablePackages: [String] {
-        Set((workspace.snapshot?.findings ?? []).filter { !$0.fixedIn.isEmpty }.map(\.package)).sorted()
     }
 
     /// Skips a version in every project, or stops skipping it.
@@ -638,7 +657,7 @@ final class AppCoordinator {
     func writePackagePrompt(_ page: PackagePage) {
         openPrompt(
             page.strategies.isEmpty ? .investigate : .update, strategy: strategy(for: page), packages: [page.name],
-            projects: tickedProjects(on: page), from: ReturnPoint(pane: .packages, title: page.name)
+            projects: folders(of: tickedProjects(on: page)), from: ReturnPoint(pane: .packages, title: page.name)
         )
     }
 

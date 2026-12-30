@@ -125,26 +125,6 @@ final class MonogroveTheme {
     }
 }
 
-struct IconActionButton: View {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(
-                    minWidth: MonogroveMetrics.Control.minimumHitRegion,
-                    minHeight: MonogroveMetrics.Control.minimumHitRegion
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(title)
-    }
-}
-
 struct MonogroveIcon: View {
     let name: String
     var size: CGFloat

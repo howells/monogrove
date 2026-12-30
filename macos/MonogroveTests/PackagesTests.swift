@@ -158,8 +158,8 @@ final class PackagesTests: XCTestCase {
         XCTAssertEqual(coordinator.returnPoint, ReturnPoint(pane: .packages, title: "minimist"))
         XCTAssertEqual(coordinator.prompt.packages, ["minimist"])
         XCTAssertEqual(coordinator.prompt.strategy, .security)
-        XCTAssertTrue(coordinator.prompt.exceptProjects.contains("garden-diary"))
-        XCTAssertFalse(coordinator.prompt.exceptProjects.contains("bakery-orders"))
+        XCTAssertTrue(coordinator.prompt.exceptProjects.contains("/Users/sample/Sites/garden-diary"))
+        XCTAssertFalse(coordinator.prompt.exceptProjects.contains("/Users/sample/Sites/bakery-orders"))
     }
 
     // MARK: Updating

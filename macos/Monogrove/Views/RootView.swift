@@ -107,7 +107,7 @@ private struct TitlebarView: View {
             }
             Spacer()
             status
-            if showsWorkspace, coordinator.pane != .prompt {
+            if showsWorkspace {
                 ProjectScopePicker(coordinator: coordinator)
                     .padding(.horizontal, MonogroveMetrics.Layout.outset)
             }

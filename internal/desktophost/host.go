@@ -242,8 +242,8 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 		}
 		return service.WritePrompt(ctx, desktop.PromptRequest{
 			Task: desktop.PromptTask(params.Task), Strategy: desktop.UpdateStrategy(params.Strategy),
-			Packages: params.Packages, ExceptProjects: params.ExceptProjects,
-			ExceptInstructions: params.ExceptInstructions, AddedInstructions: params.AddedInstructions,
+			Packages: params.Packages, Projects: params.Projects, ExceptProjects: params.ExceptProjects,
+			Instructions: params.Instructions, OwnInstructions: params.OwnInstructions,
 		})
 	case desktopprotocol.MethodDeferRelease:
 		params, ok := request.Params.(desktopprotocol.DeferReleaseParams)
