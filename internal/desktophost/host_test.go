@@ -1025,8 +1025,8 @@ func TestAReviewRequestCanBeCancelledWhileAScanRuns(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	for method, params := range map[string]any{
-		desktopprotocol.MethodInvestigate:        desktopprotocol.InvestigationParams{Package: "react"},
-		desktopprotocol.MethodDeferRelease:       desktopprotocol.InvestigationParams{Package: "react"},
+		desktopprotocol.MethodWritePrompt:        desktopprotocol.WritePromptParams{Task: "update"},
+		desktopprotocol.MethodDeferRelease:       desktopprotocol.DeferReleaseParams{Package: "react"},
 		desktopprotocol.MethodAdvisoryPermission: desktopprotocol.AdvisoryPermissionParams{Package: "react"},
 	} {
 		if _, err := host.Handle(cancelled, desktopprotocol.Request{ID: "review", Method: method, Params: params}, nil); !errors.Is(err, context.Canceled) {

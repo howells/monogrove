@@ -11,7 +11,7 @@ Monogrove finds outdated and vulnerable npm packages across all the JavaScript p
 - `monogrove check <project> --json`
 - `monogrove internal --json`
 - `monogrove review --projects <project-a> --json --fields findings,releases --limit 20`: security findings and upgrades. `--refresh` ignores cached results.
-- `monogrove investigate <package> --projects <project-a> --json`: writes a prompt for looking into an upgrade. It runs nothing.
+- `monogrove prompt <package> --projects <project-a>`: writes a prompt asking a coding agent to make the update. `--investigate` asks for a report instead, and leaving out the package covers every outdated one. It runs nothing.
 - `monogrove defer <package> <version> --projects <project-a> --yes --json`: stops suggesting a release. `--restore` undoes it.
 - `monogrove advisory-permission <package> allow|revoke --yes --json`: whether a package that may be private can be named to OSV.dev for a security check. Ask the user before allowing one.
 - `monogrove update <package> --all --dry-run --json`
@@ -26,7 +26,7 @@ Monogrove finds outdated and vulnerable npm packages across all the JavaScript p
 - Prefer `--projects` over `--all` unless the user explicitly wants every outdated project.
 - Use `--fields` and `--limit` to protect the context window.
 - Parse stdout as JSON/NDJSON. Warnings and errors go to stderr.
-- When stdout is piped, output and errors are JSON without `--json`. `help`, `version` and `config` always write text.
+- When stdout is piped, output and errors are JSON without `--json`. `help`, `version` and `config` always write text, and so does `prompt` without `--json`.
 - A failed command exits 1 and writes `{"error":{"code","message"}}` to stderr. The code is `invalid_request` when the command was called wrongly and `failed` otherwise.
 - `monogrove update … --yes` also exits 1 when any project wasn't updated. Its JSON is still on stdout.
 

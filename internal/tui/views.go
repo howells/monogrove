@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/howells/monogrove/internal/desktop"
 )
 
 // View renders the entire TUI to a string. This is called after every Update.
@@ -83,7 +84,7 @@ func (m Model) renderTitleRow() string {
 	left := titleStyle.Render("Monogrove")
 	right := m.renderStatusPill()
 	if room := m.widthOrDefault() - lipgloss.Width(left) - lipgloss.Width(right) - 2; room > 0 {
-		left += " " + dimStyle.Render(truncate(compactHomePath(m.rootDir), room))
+		left += " " + dimStyle.Render(truncate(desktop.HomePath(m.rootDir), room))
 	}
 	gap := m.widthOrDefault() - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {

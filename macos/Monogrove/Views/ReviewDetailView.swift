@@ -34,22 +34,17 @@ struct ReviewDetailColumn: View {
             case .incompleteChecks:
                 IncompleteChecksDetail(queue: queue)
             case nil:
-                ContentUnavailableView(
-                    "Nothing to review",
-                    systemImage: "checkmark.shield",
-                    description: Text("No security findings, upgrades or guidance to review.")
-                )
+                ContentUnavailableView("Nothing to review", systemImage: "checkmark.shield")
             }
         }
         .id(item?.id)
         .background(theme.surface)
     }
 
-    /// Selections default to the first ten affected projects, matching the
-    /// helper's investigation scope, and persist per item while Review is open.
+    /// Every affected project starts selected. A change lasts while Review is open.
     private func selection(_ id: String, defaults: [String]) -> Binding<Set<String>> {
         // Worked out once: every row reads this binding.
-        let initial = Set(Set(defaults).sorted().prefix(10))
+        let initial = Set(defaults)
         return Binding(
             get: { selections[id] ?? initial },
             set: { selections[id] = $0 }
@@ -374,20 +369,23 @@ private struct SelectionSummary: View {
 
 /// A selectable project row: checkbox, then whatever evidence the item has
 /// for that project.
-private struct SelectableRow<Content: View>: View {
+struct SelectableRow<Content: View>: View {
     @Environment(MonogroveTheme.self) private var theme
 
     let isOn: Bool
     let accessibilityLabel: String
+    /// Rows of several lines align their checkbox with the first.
+    var alignment = VerticalAlignment.center
     let toggle: () -> Void
     @ViewBuilder let content: Content
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 12) {
+            HStack(alignment: alignment, spacing: 12) {
                 MonogroveCheckbox(isOn: isOn)
                 content
             }
+            .padding(.vertical, alignment == .top ? 7 : 0)
             .padding(.horizontal, MonogroveMetrics.Layout.outset)
             .frame(maxWidth: .infinity, minHeight: MonogroveMetrics.Review.projectRowHeight, alignment: .leading)
             .monogroveHoverSurface(cornerRadius: MonogroveMetrics.Control.standardRadius)
@@ -505,12 +503,12 @@ private struct FindingDetail: View {
             LevelLabel(level: level)
                 .padding(.leading, 4)
         } actions: {
-            Button("Investigate…") {
-                Task { await coordinator.investigate(finding.package, projects: selection.sorted()) }
+            Button("Write prompt") {
+                coordinator.openPrompt(.investigate, strategy: .security, package: finding.package, projects: selection)
             }
             .buttonStyle(MonogroveButtonStyle())
             .disabled(selection.isEmpty)
-            .help("Prepare an upgrade investigation prompt for your local shell.")
+            .help("Write a prompt for your coding agent")
             Button {
                 Task { await coordinator.planSecurityFix(finding.package, version: finding.version, projects: selection.sorted()) }
             } label: {
@@ -772,6 +770,11 @@ private struct ReleaseDetail: View {
     let coordinator: AppCoordinator
     @Binding var selection: Set<String>
 
+    /// The name package.json uses, which an alias makes different.
+    private var localName: String {
+        coordinator.workspace.snapshot?.packages.first { ($0.registryName ?? $0.name) == release.package }?.name ?? release.package
+    }
+
     /// Installed version per project, from the package's version spread.
     private var installed: [String: String] {
         let spread = coordinator.workspace.snapshot?.packages
@@ -816,16 +819,16 @@ private struct ReleaseDetail: View {
             .disabled(selectedActive.isEmpty)
             .help("Postpone this release for the selected projects. Security findings still appear.")
             Button {
-                Task { await coordinator.investigate(release.package, projects: selection.sorted()) }
+                coordinator.openPrompt(.investigate, strategy: .latest, package: localName, projects: selection)
             } label: {
                 HStack(spacing: 6) {
-                    Text("Investigate…")
+                    Text("Write prompt")
                     if !selection.isEmpty { MonogroveButtonCount(count: selection.count) }
                 }
             }
             .buttonStyle(MonogroveButtonStyle(kind: .primary))
             .disabled(selection.isEmpty)
-            .accessibilityHint("Prepares an upgrade investigation prompt for your local shell.")
+            .help("Write a prompt for your coding agent")
         } facts: {
             Fact(
                 label: "Projects",
@@ -953,7 +956,6 @@ private struct GuidanceDetail: View {
 
     let note: DependencyGuidance
     let coordinator: AppCoordinator
-    @State private var copied = false
 
     private var package: PackageSpread? {
         coordinator.workspace.snapshot?.packages.first { $0.name == note.package }
@@ -966,19 +968,11 @@ private struct GuidanceDetail: View {
             Button("Dismiss") { coordinator.dismissGuidance(note.id) }
                 .buttonStyle(MonogroveButtonStyle())
                 .help("Hide this guidance on this Mac.")
-            if let prompt = note.prompt {
-            Button {
-                coordinator.copyToPasteboard(prompt)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.6))
-                    copied = false
-                }
-            } label: {
-                Label(copied ? "Copied" : "Copy assessment prompt", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Button("Write prompt") {
+                coordinator.openPrompt(.investigate, strategy: .latest, package: note.package)
             }
             .buttonStyle(MonogroveButtonStyle(kind: .primary))
-            }
+            .help("Write a prompt for your coding agent")
         } facts: {
             Fact(label: "Used in", note: package.map { ReviewFormat.count($0.versionSpread.count, "version") }) {
                 Text(ReviewFormat.count(package?.projectCount ?? 0, "project"))
@@ -1011,26 +1005,6 @@ private struct GuidanceDetail: View {
                 }
             }
             .frame(maxWidth: 600, alignment: .leading)
-            if let prompt = note.prompt {
-                VStack(alignment: .leading, spacing: 0) {
-                    ReviewSectionHeader(title: "Assessment prompt") {
-                        Text("Reports before changing files")
-                            .font(MonogroveTypography.compact)
-                            .foregroundStyle(theme.muted)
-                    }
-                    Text(prompt)
-                        .font(MonogroveTypography.compact)
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .padding(MonogroveMetrics.Layout.edge)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.secondarySurface, in: RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: MonogroveMetrics.Control.standardRadius).strokeBorder(theme.line, lineWidth: 1)
-                        }
-                }
-            }
         }
     }
 }

@@ -9,10 +9,6 @@ struct OnboardingView: View {
             Text("Where are your projects?")
                 .font(.monogrove(size: 24, weight: .medium))
                 .foregroundStyle(theme.ink)
-                .padding(.bottom, 6)
-            Text("Choose the folder containing your projects.")
-                .font(.monogrove(size: 13))
-                .foregroundStyle(theme.muted)
                 .padding(.bottom, 24)
 
             if !coordinator.suggestedRoots.isEmpty {
@@ -49,8 +45,7 @@ struct OnboardingView: View {
     }
 }
 
-/// A suggested workspace root, drawn like the sidebar's root row: folder,
-/// path, and an arrow that says choosing it starts the scan.
+/// A suggested workspace root, drawn like the sidebar's root row.
 private struct SuggestedRootRow: View {
     @Environment(MonogroveTheme.self) private var theme
 
@@ -70,9 +65,6 @@ private struct SuggestedRootRow: View {
                 Spacer(minLength: 12)
                 Text("Scan")
                     .font(MonogroveTypography.compact)
-                    .foregroundStyle(theme.accentInk)
-                Image(systemName: "arrow.right")
-                    .font(.monogrove(size: 10, weight: .semibold))
                     .foregroundStyle(theme.accentInk)
             }
             .padding(.horizontal, MonogroveMetrics.Layout.edge)

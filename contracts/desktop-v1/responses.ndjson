@@ -9,3 +9,4 @@
 {"id":"00000000-0000-0000-0000-000000000009","result":{"destination":"/opt/homebrew/bin/monogrove"}}
 {"id":"00000000-0000-0000-0000-000000000010","result":{"cancelled":true}}
 {"id":"00000000-0000-0000-0000-000000000011","error":{"code":"desktop/stale-plan","message":"The update plan must be reviewed again."}}
+{"id":"00000000-0000-0000-0000-000000000012","result":{"packages":[{"name":"react","severity":"major","projects":1}],"projects":[{"name":"alpha","changes":1}],"title":"Update react to 19.1.0 in alpha.","scope":"Change only these packages, to these versions, with each project's own package manager.","folders":[{"path":"~/Sites/alpha","changes":[{"package":"react","projects":["alpha"],"versions":"18.3.1 to 19.1.0"}]}],"instructions":[{"id":"push","text":"Don't push anything.","included":true}],"ending":"Finish with a list of what changed, what failed and what you skipped.","text":"Update react to 19.1.0 in alpha."}}

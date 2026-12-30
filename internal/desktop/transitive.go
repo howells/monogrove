@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func (s *Service) transitiveSecurityTargets(ctx context.Context, result *groveap
 			return nil, fmt.Errorf("rescan to refresh security checks before planning a transitive fix")
 		}
 		for _, node := range finding.Instances {
-			if !containsString(projects, node.Project) || node.Direct {
+			if !slices.Contains(projects, node.Project) || node.Direct {
 				continue
 			}
 			for _, coverage := range result.Coverage {

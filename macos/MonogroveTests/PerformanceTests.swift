@@ -331,16 +331,4 @@ final class PerformanceTests: XCTestCase {
         }
         return nil
     }
-
-    private func adversarialHelperURL() throws -> URL {
-        var directory = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        for _ in 0..<6 {
-            let candidate = directory.appending(path: "AdversarialHelper")
-            if FileManager.default.isExecutableFile(atPath: candidate.path(percentEncoded: false)) {
-                return candidate
-            }
-            directory.deleteLastPathComponent()
-        }
-        throw CocoaError(.fileNoSuchFile)
-    }
 }

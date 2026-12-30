@@ -338,7 +338,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 		}
 		if target.LockRefresh {
 			for _, coverage := range graph.Coverage {
-				if containsString(target.Consumers, coverage.Project) && coverage.Status != "checked" {
+				if slices.Contains(target.Consumers, coverage.Project) && coverage.Status != "checked" {
 					incomplete = true
 				}
 			}
@@ -368,7 +368,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 				_, verified = checks.Advisories[securityName]
 			}
 			for _, coverage := range graph.Coverage {
-				if containsString(target.Consumers, coverage.Project) && coverage.Status != "checked" {
+				if slices.Contains(target.Consumers, coverage.Project) && coverage.Status != "checked" {
 					verified = false
 				}
 			}
@@ -382,7 +382,7 @@ func (s *Service) observeRun(ctx context.Context, run *UpdateRun) {
 			}
 			uses := usesByVersion(graph.Nodes, securityName, target.Consumers)
 			for _, node := range graph.Nodes {
-				if node.Name != securityName || !containsString(target.Consumers, node.Project) {
+				if node.Name != securityName || !slices.Contains(target.Consumers, node.Project) {
 					continue
 				}
 				// Versions the fix was not for may stay, but nothing may move to them.

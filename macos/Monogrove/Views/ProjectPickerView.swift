@@ -81,8 +81,10 @@ struct ProjectPickerPopover: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(MonogroveButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") { commitAndDismiss() }
+                    .buttonStyle(MonogroveButtonStyle(kind: .primary))
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, MonogroveMetrics.Layout.edge)

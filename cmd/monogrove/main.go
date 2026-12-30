@@ -37,7 +37,7 @@ var folderCommands = map[string]func(rootDir string, args []string){
 	"check":               runCheck,
 	"internal":            runInternal,
 	"review":              runReview,
-	"investigate":         runInvestigate,
+	"prompt":              runPrompt,
 	"defer":               runDefer,
 	"advisory-permission": runAdvisoryPermission,
 	"update":              runUpdateCommand,

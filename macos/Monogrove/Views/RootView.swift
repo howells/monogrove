@@ -129,16 +129,14 @@ private struct TitlebarView: View {
 
     @ViewBuilder
     private var viewPicker: some View {
-        if coordinator.workspace.phase == .ready, coordinator.isReviewAvailable {
+        if coordinator.workspace.phase == .ready {
             MonogroveTabs(
                 accessibilityLabel: "View",
-                options: [
-                    (title: "Review", value: true),
-                    (title: "Packages", value: false)
-                ],
+                options: (coordinator.isReviewAvailable ? [(title: "Review", value: WorkspacePane.review)] : [])
+                    + [(title: "Packages", value: .packages), (title: "Prompt", value: .prompt)],
                 selection: Binding(
-                    get: { coordinator.isReviewVisible },
-                    set: { coordinator.prefersReview = $0 }
+                    get: { coordinator.pane },
+                    set: { coordinator.chosenPane = $0 }
                 )
             )
         }
@@ -170,6 +168,7 @@ private struct LoadingView: View {
                 .font(.monogrove(size: 18, weight: .medium))
             if let progress {
                 ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                    .tint(theme.accent)
                     .frame(width: 260)
                 Text("\(progress.done) of \(progress.total) packages")
                     .font(.monogrove(size: 12))
@@ -204,6 +203,7 @@ private struct FailureView: View {
             Text(message)
         } actions: {
             Button("Try again", action: retry)
+                .buttonStyle(MonogroveButtonStyle())
         }
         .accessibilityElement(children: .contain)
     }

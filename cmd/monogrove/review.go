@@ -151,25 +151,6 @@ func writeReview(w io.Writer, snapshot *desktop.Snapshot) {
 	}
 }
 
-func runInvestigate(rootDir string, args []string) {
-	args, projects := readProjects(args, true)
-	opts, rest := readArguments(args, 1, "monogrove investigate <package> --projects a,b [--json]", desktop.Investigation{})
-
-	ctx := context.Background()
-	service := desktop.NewService(rootDir)
-	_, err := service.Load(ctx, projects, nil)
-	exitOnError(err, opts)
-	exitOnError(checkLoaded(service.Loaded(), projects), opts)
-	investigation, err := service.Investigate(ctx, desktop.InvestigationRequest{Package: rest[0], Projects: projects})
-	exitOnError(err, opts)
-	if opts.json {
-		exitOnError(writeJSON(os.Stdout, investigation, opts), opts)
-		return
-	}
-	fmt.Println(investigation.Prompt)
-	fmt.Println("\nOpen your local shell in:", investigation.Directory)
-}
-
 func runDefer(rootDir string, args []string) {
 	args, confirmed := takeSwitch(args, "--yes")
 	args, restore := takeSwitch(args, "--restore")

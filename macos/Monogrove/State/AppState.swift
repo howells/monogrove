@@ -18,10 +18,19 @@ struct PackageProjectUsage: Identifiable, Equatable, Sendable {
     var advisoryTone: Severity? = nil
 
     var id: String { projectName }
-    var isEligible: Bool { severity != .current }
+    var isEligible: Bool { severity.isOutdated }
     var disabledDescription: String? {
-        isEligible ? nil : "Already current; no update is available."
+        switch severity {
+        case .current: "Already current; no update is available."
+        case .unknown: "Monogrove can't tell whether this project is behind."
+        default: nil
+        }
     }
+}
+
+/// The three things the window can show.
+enum WorkspacePane: Hashable {
+    case review, packages, prompt
 }
 
 /// Scan/bootstrap state kept separate from selection and update execution so

@@ -52,8 +52,10 @@ func parseUpdateOptions(args []string) (updateOptions, error) {
 		}
 		args = args[used:]
 	}
-	if opts.strategy != "" && opts.strategy != desktop.StrategyLatest && opts.strategy != desktop.StrategyNextMajor && opts.strategy != desktop.StrategyCurrentRange && opts.strategy != desktop.StrategySecurity {
-		return opts, fmt.Errorf("unknown update strategy %q", opts.strategy)
+	if opts.strategy != "" {
+		if _, err := parseStrategy(string(opts.strategy)); err != nil {
+			return opts, err
+		}
 	}
 	if opts.dryRun && opts.planID != "" {
 		return opts, fmt.Errorf("--plan executes an existing review; do not combine it with --dry-run")
@@ -65,6 +67,14 @@ func parseUpdateOptions(args []string) (updateOptions, error) {
 		return opts, fmt.Errorf("--all and --projects cannot be used together")
 	}
 	return opts, nil
+}
+
+func parseStrategy(name string) (desktop.UpdateStrategy, error) {
+	switch strategy := desktop.UpdateStrategy(name); strategy {
+	case desktop.StrategyLatest, desktop.StrategyNextMajor, desktop.StrategyCurrentRange, desktop.StrategySecurity:
+		return strategy, nil
+	}
+	return "", fmt.Errorf("unknown update strategy %q", name)
 }
 
 // takeFlag reads one flag, or the package name, from the front of args and

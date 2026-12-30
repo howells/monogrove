@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+extension UpdateStrategy {
+    /// How far to update, nearest first.
+    static let tabs: [(title: String, value: UpdateStrategy)] = [
+        ("Fix", .security), ("Range", .currentRange), ("Next", .nextMajor), ("Latest", .latest)
+    ]
+}
+
 struct UpdateInspector: View {
     @Environment(MonogroveTheme.self) private var theme
     @State private var restoreRunButtonFocus = false
@@ -54,12 +61,7 @@ struct UpdateInspector: View {
             Spacer()
             MonogroveTabs(
                 accessibilityLabel: "Update strategy",
-                options: [
-                    (title: "Fix", value: UpdateStrategy.security),
-                    (title: "Range", value: UpdateStrategy.currentRange),
-                    (title: "Next", value: UpdateStrategy.nextMajor),
-                    (title: "Latest", value: UpdateStrategy.latest)
-                ],
+                options: UpdateStrategy.tabs,
                 selection: Binding(
                     get: { coordinator.update.strategy },
                     set: { strategy in
@@ -161,6 +163,7 @@ private struct UpdatePlanView: View {
                     Button("Back") {
                         coordinator.resetReviewedPlan()
                     }
+                    .buttonStyle(MonogroveButtonStyle())
                     .accessibilityHint("Discards this reviewed plan without changing project files.")
                     Spacer()
                     NativeFocusButton(
@@ -268,6 +271,7 @@ private struct UpdateProgressView: View {
                 value: Double(progress?.done ?? 0),
                 total: Double(max(progress?.total ?? 1, 1))
             )
+            .tint(theme.accent)
             .frame(maxWidth: 240)
             Text("Running update")
                 .font(.monogrove(size: 16, weight: .medium))
@@ -322,6 +326,7 @@ private struct UpdateResultView: View {
                 Button("Done") {
                     coordinator.clearUpdateSummary()
                 }
+                .buttonStyle(MonogroveButtonStyle())
                 .accessibilityHint("Dismisses this summary and returns to update planning.")
             }
             .padding(.horizontal, MonogroveMetrics.Layout.edge)

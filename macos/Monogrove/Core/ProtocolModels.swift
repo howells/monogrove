@@ -4,7 +4,7 @@ enum DesktopMethod: String, Codable, Sendable {
     case bootstrap
     case setRoot
     case load
-    case investigate
+    case writePrompt
     case deferRelease
     case setAdvisoryPermission
     case dryRunUpdate
@@ -22,9 +22,11 @@ struct ProtocolRequest: Codable, Sendable {
     let params: JSONValue
 }
 
-struct ProtocolFailure: Codable, Error, Equatable, Sendable {
+struct ProtocolFailure: Codable, LocalizedError, Equatable, Sendable {
     let code: String
     let message: String
+
+    var errorDescription: String? { message }
 }
 
 enum ProtocolFrame: Equatable, Sendable {
@@ -362,4 +364,18 @@ struct EmptyParams: Codable, Sendable {}
 
 struct AdvisoryPermissionParams: Codable, Sendable { let package: String; let allowed: Bool }
 
-struct InvestigationParams: Codable, Sendable { let package: String; let projects: [String]; var version: String? = nil; var deferred: Bool? = nil }
+struct DeferReleaseParams: Codable, Sendable {
+    let package: String
+    let version: String
+    let projects: [String]
+    let deferred: Bool
+}
+
+struct PromptRequest: Codable, Equatable, Sendable {
+    let task: PromptTask
+    let strategy: UpdateStrategy
+    let packages: [String]
+    let exceptProjects: [String]
+    let exceptInstructions: [String]
+    let addedInstructions: [String]
+}

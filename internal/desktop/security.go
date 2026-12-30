@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func securityTargets(result *groveapp.LoadResult, name, version string, projects
 	targets := []UpdateTarget{}
 	catalogs := map[string]bool{}
 	for _, p := range result.Scan.Projects {
-		if !containsString(projects, p.Name) {
+		if !slices.Contains(projects, p.Name) {
 			continue
 		}
 		for _, d := range p.Dependencies {

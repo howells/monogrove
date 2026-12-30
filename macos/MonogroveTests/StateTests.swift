@@ -81,6 +81,7 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(snapshot.outdatedPackageCount, coordinator.filteredPackages.count)
         XCTAssertLessThanOrEqual(snapshot.outdatedPackageCount, snapshot.packages.count)
         XCTAssertFalse(Severity.unknown.isOutdated)
+        XCTAssertFalse(PackageProjectUsage(projectName: "alpha", version: "workspace:*", source: "range", severity: .unknown).isEligible)
         XCTAssertFalse(Severity.current.isOutdated)
         XCTAssertTrue(Severity.patch.isOutdated)
     }

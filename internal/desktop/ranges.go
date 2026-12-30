@@ -12,18 +12,25 @@ import (
 // false for a range it can't read, so a security plan never treats an unproved
 // constraint as compatible.
 func satisfiesRange(version, expression string) bool {
+	allowed, err := parseSpec(expression)
+	return err == nil && allows(allowed, version)
+}
+
+func allows(allowed *semver.Constraints, version string) bool {
 	v, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
-	if err != nil || v.Prerelease() != "" {
-		return false
-	}
-	if strings.HasPrefix(expression, "npm:") {
-		var ok bool
-		if expression, ok = aliasTargetVersion(expression); !ok {
-			return false
+	return err == nil && v.Prerelease() == "" && allowed.Check(v)
+}
+
+// parseSpec reads the range in a package.json entry, which may be an alias.
+func parseSpec(spec string) (*semver.Constraints, error) {
+	if strings.HasPrefix(spec, "npm:") {
+		aliased, ok := aliasTargetVersion(spec)
+		if !ok {
+			return nil, errors.New("not an alias that can be read")
 		}
+		spec = aliased
 	}
-	allowed, err := parseRange(expression)
-	return err == nil && allowed.Check(v)
+	return parseRange(spec)
 }
 
 var (

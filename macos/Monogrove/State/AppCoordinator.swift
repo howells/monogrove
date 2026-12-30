@@ -20,12 +20,13 @@ final class AppCoordinator {
     let workspace = WorkspaceState()
     let selection = SelectionState()
     let update = UpdatePlanState()
+    let prompt: PromptState
     let confirmation: UpdateConfirmationState
 
     var presentedSheet: AppSheet?
     var isProjectPickerPresented = false
     /// `nil` follows the data: Review opens whenever an installed graph exists.
-    var prefersReview: Bool?
+    var chosenPane: WorkspacePane?
     /// The review queue item shown in the detail column; `nil` selects the first.
     var reviewSelectionID: String?
     var installCLIMessage: String?
@@ -51,6 +52,7 @@ final class AppCoordinator {
         self.client = client
         self.confirmation = confirmation
         self.guidanceDefaults = guidanceDefaults
+        prompt = PromptState(defaults: guidanceDefaults)
         dismissedGuidanceIDs = Set(guidanceDefaults.stringArray(forKey: Self.guidanceDismissalsKey) ?? [])
     }
 
@@ -110,6 +112,12 @@ final class AppCoordinator {
         case "review":
             workspace.snapshot = PreviewFixtures.reviewWorkspace
             reviewSelectionID = environment["MONOGROVE_UI_REVIEW_ITEM"]
+        case "prompt", "prompt-empty":
+            workspace.snapshot = PreviewFixtures.reviewWorkspace
+            chosenPane = .prompt
+            let isEmpty = fixture == "prompt-empty"
+            prompt.packages = isEmpty ? [] : PreviewFixtures.promptPackages
+            prompt.receive(isEmpty ? PreviewFixtures.emptyPrompt : PreviewFixtures.prompt, for: prompt.request)
         case "plan":
             update.strategy = .latest
             update.plan = fixturePlan
@@ -242,25 +250,68 @@ final class AppCoordinator {
         do {
             _ = try await client.setRoot(path)
             selection.selectedProjectNames.removeAll()
+            prompt.forgetSelection()
             await load(projectFilter: [])
         } catch {
             setFailure(error)
         }
     }
 
-    var investigationDraft: InvestigationDraft?
+    /// Opens the Prompt tab with one package chosen, in the given projects or in
+    /// all of its own.
+    func openPrompt(_ task: PromptTask, strategy: UpdateStrategy, package: String, projects: Set<String>? = nil) {
+        prompt.task = task
+        prompt.strategy = strategy
+        prompt.packages = [package]
+        prompt.exceptProjects = projects.map(projectsUsing(package).subtracting) ?? []
+        prompt.packageSearch = ""
+        prompt.projectSearch = ""
+        chosenPane = .prompt
+    }
 
-    func investigate(_ package: String, projects: [String]) async {
+    /// Every project with any version of a package, whether or not it lists it.
+    private func projectsUsing(_ package: String) -> Set<String> {
+        guard let snapshot = workspace.snapshot else { return [] }
+        let listed = snapshot.packages.filter { $0.name == package }.flatMap(\.versionSpread).flatMap(\.projects)
+        let exposed = (snapshot.findings ?? []).filter { $0.package == package }.flatMap(\.exposures).map(\.project)
+        return Set(listed + exposed)
+    }
+
+    func writePrompt() async {
+        let request = prompt.request
+        guard prompt.writtenFor != request else {
+            prompt.errorMessage = nil
+            return
+        }
         guard let client else { return }
         do {
-            investigationDraft = try await client.request(.investigate, params: InvestigationParams(package: package, projects: Array(Set(projects)).sorted()))
-        } catch { workspace.statusMessage = error.localizedDescription }
+            let written: WrittenPrompt = try await client.request(.writePrompt, params: request)
+            // A later tick has its own request on the way.
+            if prompt.request == request { prompt.receive(written, for: request) }
+        } catch {
+            if prompt.request == request, !Task.isCancelled { prompt.errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Copies the text for what is ticked now, even if the last tick is still being
+    /// written up. Reports whether it did.
+    func copyPrompt() async -> Bool {
+        await writePrompt()
+        guard prompt.writtenFor == prompt.request, let text = prompt.written?.text, !text.isEmpty else { return false }
+        copyToPasteboard(text)
+        announceOnce(key: "prompt-copy-\(text.hashValue)", message: "Prompt copied.")
+        return true
+    }
+
+    /// Packages with a security fix that could go in a prompt.
+    var fixablePackages: [String] {
+        Set((workspace.snapshot?.findings ?? []).filter { !$0.fixedIn.isEmpty }.map(\.package)).sorted()
     }
 
     func deferRelease(_ release: ReleaseEvidence, projects: [String], deferred: Bool) async {
         guard let client else { return }
         do {
-            let _: EmptyParams = try await client.request(.deferRelease, params: InvestigationParams(package: release.package, projects: projects, version: release.version, deferred: deferred))
+            let _: EmptyParams = try await client.request(.deferRelease, params: DeferReleaseParams(package: release.package, version: release.version, projects: projects, deferred: deferred))
             await load()
         } catch { workspace.statusMessage = error.localizedDescription }
     }
@@ -302,6 +353,7 @@ final class AppCoordinator {
                 return
             }
             workspace.snapshot = snapshot
+            prompt.invalidate()
             selection.selectedProjectNames = Set(snapshot.projectFilter)
             _ = selection.selectInitialPackage(from: snapshot.packages)
             resetUsageSelectionForCurrentPackage()
@@ -613,13 +665,14 @@ final class AppCoordinator {
         workspace.snapshot?.graph != nil
     }
 
-    var isReviewVisible: Bool {
-        isReviewAvailable && (prefersReview ?? true)
+    var pane: WorkspacePane {
+        let pane = chosenPane ?? .review
+        return pane == .review && !isReviewAvailable ? .packages : pane
     }
 
     func showReview(selecting id: String? = nil) {
         if let id { reviewSelectionID = id }
-        prefersReview = true
+        chosenPane = .review
     }
 
     func visibleGuidance(for package: PackageSpread) -> [DependencyGuidance] {

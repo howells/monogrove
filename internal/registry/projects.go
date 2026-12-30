@@ -46,7 +46,8 @@ func (cfg npmConfig) sourceOf(name, locked, fallback string) source {
 // Projects can disagree about a name. One of them having installed it from npm
 // without signing in shows that it is public. Settings alone don't: a project
 // that was never installed may just be missing them. So any sign that the name
-// is private comes before those.
+// is private comes before those. Among those signs, a registry it was installed
+// from comes first: it already knows the name, so it can be asked for versions.
 func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.ResolvedNode) {
 	type claim struct {
 		source
@@ -56,10 +57,12 @@ func (c *Client) UseProjects(projects []scanner.Project, nodes []scanner.Resolve
 		switch {
 		case c.installed && c.public():
 			return 0
-		case !c.public():
+		case c.installed && c.err == nil:
 			return 1
-		default:
+		case !c.public():
 			return 2
+		default:
+			return 3
 		}
 	}
 	best := map[string]claim{}

@@ -150,12 +150,21 @@ type AdvisoryPermissionParams struct {
 	Allowed bool   `json:"allowed"`
 }
 
-const MethodInvestigate = "investigate"
+const MethodWritePrompt = "writePrompt"
 const MethodDeferRelease = "deferRelease"
 
-type InvestigationParams struct {
+type WritePromptParams struct {
+	Task               string   `json:"task"`
+	Strategy           string   `json:"strategy"`
+	Packages           []string `json:"packages"`
+	ExceptProjects     []string `json:"exceptProjects"`
+	ExceptInstructions []string `json:"exceptInstructions"`
+	AddedInstructions  []string `json:"addedInstructions"`
+}
+
+type DeferReleaseParams struct {
 	Package  string   `json:"package"`
+	Version  string   `json:"version"`
 	Projects []string `json:"projects"`
-	Version  string   `json:"version,omitempty"`
-	Deferred bool     `json:"deferred,omitempty"`
+	Deferred bool     `json:"deferred"`
 }

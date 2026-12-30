@@ -20,16 +20,13 @@ struct WorkspaceView: View {
                 WorkspaceDiagnosticsBanner(snapshot: snapshot)
                 Divider()
             }
-            if coordinator.isReviewVisible {
-                reviewColumns
-            } else {
-                workspaceColumns
+            switch coordinator.pane {
+            case .review: reviewColumns
+            case .packages: workspaceColumns
+            case .prompt: PromptView(coordinator: coordinator)
             }
         }
         .background(theme.canvas)
-        .sheet(item: Binding(get: { coordinator.investigationDraft }, set: { coordinator.investigationDraft = $0 })) { draft in
-            InvestigationSheet(draft: draft)
-        }
     }
 
     /// Review gives its detail the inspector's width until there is a plan to
@@ -70,7 +67,7 @@ struct WorkspaceView: View {
     }
 }
 
-private struct WorkspaceSeparator: View {
+struct WorkspaceSeparator: View {
     @Environment(MonogroveTheme.self) private var theme
 
     var body: some View {

@@ -15,8 +15,8 @@ A proposed dependency change that resolves known vulnerability findings. Distinc
 A package release worth considering for its notable changes or maintenance benefits. It can be investigated or deferred independently of a security fix.
 _Avoid_: Required update
 
-**Upgrade investigation**:
-A user-directed examination of a potential upgrade, scoped to one selected project or a small group. Monogrove supplies a prompt for the user's local shell.
+**Prompt**:
+Text the user copies into their own coding agent, asking it to make chosen updates or to investigate them. Monogrove writes it and runs nothing.
 _Avoid_: Automatic migration, managed agent run
 
 **Release deferral**:

@@ -107,6 +107,8 @@ final class MonogroveUITests: XCTestCase {
         packages.click()
         XCTAssertTrue(app.tables["Packages"].waitForExistence(timeout: 3))
         XCTAssertTrue(packages.isSelected)
+        app.buttons["Prompt"].click()
+        XCTAssertTrue(app.textFields["Add an instruction"].waitForExistence(timeout: 3) || app.buttons["Copy prompt"].exists)
         review.click()
         XCTAssertTrue(app.staticTexts["Dependency review"].waitForExistence(timeout: 3))
     }
@@ -281,7 +283,7 @@ final class MonogroveUITests: XCTestCase {
         for width in [1_280, 1_040] {
             for appearance in ["Light", "Dark"] {
                 for fixture in [
-                    "onboarding", "loading", "workspace", "plan", "progress", "result", "error"
+                    "onboarding", "loading", "workspace", "prompt", "plan", "progress", "result", "error"
                 ] {
                     launchFixture(
                         fixture,
@@ -309,7 +311,7 @@ final class MonogroveUITests: XCTestCase {
         for width in [1_280, 1_040] {
             for appearance in ["Light", "Dark"] {
                 for fixture in [
-                    "onboarding", "loading", "workspace", "review", "plan", "progress", "result", "error"
+                    "onboarding", "loading", "workspace", "review", "prompt", "prompt-empty", "plan", "progress", "result", "error"
                 ] {
                     launchFixture(
                         fixture,

@@ -15,8 +15,8 @@ struct UpdateBanner: View {
                 .font(MonogroveTypography.body)
             Spacer()
             updateAction
+                .buttonStyle(MonogroveButtonStyle())
         }
-        .controlSize(.small)
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .frame(minHeight: MonogroveMetrics.Banner.updateMinimumHeight)
         .background(theme.accentSoft)

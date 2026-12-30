@@ -16,7 +16,7 @@ import (
 
 // GraphSummary is the load-response view of the resolved graph: per-project
 // coverage only. The full node list stays inside the helper, where findings
-// and investigation prompts already carry their own introducing paths;
+// and prompts already carry their own introducing paths;
 // serialising every resolved instance made the response exceed the
 // protocol frame limit on real workspace roots.
 type GraphSummary struct {
@@ -125,7 +125,6 @@ type DependencyGuidance struct {
 	Effort         string `json:"effort"`
 	WhenToIgnore   string `json:"whenToIgnore"`
 	Recommendation string `json:"recommendation"`
-	Prompt         string `json:"prompt"`
 	ReviewedAt     string `json:"reviewedAt"`
 }
 
@@ -295,7 +294,6 @@ func dependencyGuidance(notes []guidance.Note) []DependencyGuidance {
 			Effort:         note.Effort,
 			WhenToIgnore:   note.WhenToIgnore,
 			Recommendation: note.Recommendation,
-			Prompt:         note.Prompt,
 			ReviewedAt:     note.ReviewedAt,
 		})
 	}

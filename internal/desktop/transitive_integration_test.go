@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -157,7 +158,7 @@ func TestSecurityRefreshThroughRealPackageManagers(t *testing.T) {
 			}
 			projects := []string{}
 			for _, node := range snapshot.Findings[0].Exposures {
-				if !containsString(projects, node.Project) {
+				if !slices.Contains(projects, node.Project) {
 					projects = append(projects, node.Project)
 				}
 			}

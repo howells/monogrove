@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,18 +67,20 @@ func catalogTargetVersion(dep scanner.Dependency, pkgInfo *registry.PackageInfo,
 // newestInRange returns the newest version that a range allows, or nothing when
 // that isn't newer than the installed one.
 func newestInRange(wanted, installed string, pkgInfo *registry.PackageInfo) string {
-	newest := installed
-	if pkgInfo != nil {
-		for _, version := range pkgInfo.Versions {
-			if semver.Compare("v"+version, "v"+newest) > 0 && satisfiesRange(version, wanted) {
-				newest = version
-			}
-		}
-	}
-	if newest == installed {
+	allowed, err := parseSpec(wanted)
+	if err != nil || pkgInfo == nil {
 		return ""
 	}
-	return newest
+	// Versions are in order, so the first match from the end is the newest.
+	for _, version := range slices.Backward(pkgInfo.Versions) {
+		if semver.Compare("v"+version, "v"+installed) <= 0 {
+			break
+		}
+		if allows(allowed, version) {
+			return version
+		}
+	}
+	return ""
 }
 
 // newCatalogTarget builds a deduped catalog update target. A catalog entry is

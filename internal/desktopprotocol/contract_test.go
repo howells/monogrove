@@ -25,6 +25,7 @@ func TestCheckedInRequestContractCorpus(t *testing.T) {
 		{ID: "00000000-0000-0000-0000-000000000009", Method: MethodInstallCLI, Params: mustRaw(t, EmptyParams{})},
 		{ID: "00000000-0000-0000-0000-000000000010", Method: MethodCancel, Params: mustRaw(t, CancelParams{RequestID: "00000000-0000-0000-0000-000000000003"})},
 		{ID: "00000000-0000-0000-0000-000000000011", Method: MethodDryRunUpdate, Params: mustRaw(t, UpdateParams{Package: "react", Version: "19.0.0", Projects: []string{"alpha"}, Strategy: "security"})},
+		{ID: "00000000-0000-0000-0000-000000000012", Method: MethodWritePrompt, Params: mustRaw(t, WritePromptParams{Task: "update", Strategy: "latest", Packages: []string{"react"}, ExceptProjects: []string{"beta"}, ExceptInstructions: []string{"commit"}, AddedInstructions: []string{"Use a new branch."}})},
 	}
 	assertCorpus(t, "requests.ndjson", requests)
 }
@@ -85,6 +86,19 @@ func TestCheckedInResponseContractCorpus(t *testing.T) {
 		{ID: "00000000-0000-0000-0000-000000000009", Result: mustRaw(t, InstallCLIResult{Destination: "/opt/homebrew/bin/monogrove"})},
 		{ID: "00000000-0000-0000-0000-000000000010", Result: mustRaw(t, CancelResult{Cancelled: true})},
 		{ID: "00000000-0000-0000-0000-000000000011", Error: &RPCError{Code: CodeStalePlan, Message: "The update plan must be reviewed again."}},
+		{ID: "00000000-0000-0000-0000-000000000012", Result: mustRaw(t, desktop.Prompt{
+			Packages: []desktop.PromptPackage{{Name: "react", Severity: "major", Projects: 1}},
+			Projects: []desktop.PromptProject{{Name: "alpha", Changes: 1}},
+			Title:    "Update react to 19.1.0 in alpha.",
+			Scope:    "Change only these packages, to these versions, with each project's own package manager.",
+			Folders: []desktop.PromptFolder{{
+				Path:    "~/Sites/alpha",
+				Changes: []desktop.PromptChange{{Package: "react", Projects: []string{"alpha"}, Versions: "18.3.1 to 19.1.0"}},
+			}},
+			Instructions: []desktop.PromptInstruction{{ID: "push", Text: "Don't push anything.", Included: true}},
+			Ending:       "Finish with a list of what changed, what failed and what you skipped.",
+			Text:         "Update react to 19.1.0 in alpha.",
+		})},
 	}
 	assertCorpus(t, "responses.ndjson", responses)
 }

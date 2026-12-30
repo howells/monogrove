@@ -35,7 +35,7 @@ Usage:
   monogrove update ... --strategy security|currentRange|nextMajor|latest  Choose the version (latest unless you say)
   monogrove update --payload-stdin --dry-run   Read update JSON payload from stdin
   monogrove review [--projects a,b] [--refresh] [--json]  Review security findings and upgrades
-  monogrove investigate <pkg> --projects a,b --json Print an upgrade investigation prompt
+  monogrove prompt [<pkg>...] [--projects a,b] [--investigate]  Write a prompt for a coding agent
   monogrove defer <pkg> <version> --projects a --yes [--restore]
   monogrove advisory-permission <pkg> allow|revoke --yes
   monogrove internal [--json]         Show packages your own projects publish
@@ -121,7 +121,7 @@ func schemaResponse() commandSchemaResponse {
 		},
 		Commands: []commandSchemaCommand{
 			{Name: "review", Description: "Security findings, release notes and lockfile coverage.", Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--refresh", Type: "boolean", Description: "Ignore cached registry and security results."})},
-			{Name: "investigate", Description: "Print a read-only upgrade investigation prompt for selected projects; runs nothing.", Arguments: []commandArgument{{Name: "package", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "One to ten selected projects."})},
+			{Name: "prompt", Description: "Write a prompt that asks a coding agent to make these updates; runs nothing. Text even when piped, unless --json.", Arguments: []commandArgument{{Name: "packages (every outdated one when left out)", Required: false}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--strategy", Type: "string", Description: "security, currentRange, nextMajor or latest."}, commandFlag{Name: "--investigate", Type: "boolean", Description: "Ask for a report, with no files changed."})},
 			{Name: "defer", Description: "Defer or restore one release for selected projects.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "version", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--projects", Type: "csv", Description: "Selected projects."}, commandFlag{Name: "--restore", Type: "boolean", Description: "Restore deferred release."}, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this change."})},
 			{Name: "advisory-permission", Description: "Allow or revoke public OSV.dev security lookups for one package on its registry.", Mutates: true, RequiresYes: true, Arguments: []commandArgument{{Name: "package", Required: true}, {Name: "allow|revoke", Required: true}}, Flags: append(outputFlags, commandFlag{Name: "--yes", Type: "boolean", Description: "Confirm saving this security lookup permission."})},
 			{Name: "scan", Description: "Scan projects under the configured folder.", Flags: outputFlags},

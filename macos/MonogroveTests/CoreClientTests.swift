@@ -22,6 +22,19 @@ private actor DesktopEventRecorder {
     }
 }
 
+/// The fake helper built beside the tests.
+func adversarialHelperURL() throws -> URL {
+    var directory = Bundle(for: CoreClientTests.self).bundleURL.deletingLastPathComponent()
+    for _ in 0..<6 {
+        let candidate = directory.appending(path: "AdversarialHelper")
+        if FileManager.default.isExecutableFile(atPath: candidate.path(percentEncoded: false)) {
+            return candidate
+        }
+        directory.deleteLastPathComponent()
+    }
+    throw CocoaError(.fileNoSuchFile)
+}
+
 final class CoreClientTests: XCTestCase {
     func testFragmentedFrameIsReassembled() async throws {
         let client = try makeClient(mode: "fragmented")
@@ -180,7 +193,7 @@ final class CoreClientTests: XCTestCase {
     }
 
     func testSymlinkedHelperIsRejected() async throws {
-        let destination = try fixtureURL()
+        let destination = try adversarialHelperURL()
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let link = directory.appending(path: "helper")
@@ -337,22 +350,10 @@ final class CoreClientTests: XCTestCase {
         environment["ADVERSARIAL_MODE"] = mode
         environment["EXPECTED_REQUESTS"] = String(expected)
         return CoreClient(
-            executableURL: try fixtureURL(),
+            executableURL: try adversarialHelperURL(),
             environment: environment,
             maximumIncomingFrameBytes: frameLimit
         )
-    }
-
-    private func fixtureURL() throws -> URL {
-        var directory = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        for _ in 0..<6 {
-            let candidate = directory.appending(path: "AdversarialHelper")
-            if FileManager.default.isExecutableFile(atPath: candidate.path()) {
-                return candidate
-            }
-            directory.deleteLastPathComponent()
-        }
-        throw CocoaError(.fileNoSuchFile)
     }
 
     private func bundledGoHelperURL() throws -> URL {

@@ -275,3 +275,29 @@ struct RowDisclosureStyle: DisclosureGroupStyle {
         }
     }
 }
+
+/// The filter at the top of a list.
+struct FilterField: View {
+    @Environment(MonogroveTheme.self) private var theme
+    @FocusState private var focused: Bool
+
+    let label: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: MonogroveMetrics.Layout.iconGap) {
+            MonogroveIcon(name: "LucideSearch", size: MonogroveMetrics.Layout.iconColumn)
+                .foregroundStyle(theme.mutedSoft)
+                .accessibilityHidden(true)
+            TextField(label, text: $text)
+                .font(MonogroveTypography.compact)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .accessibilityLabel(label)
+        }
+        .frame(height: MonogroveMetrics.Layout.bandHeight)
+        // The whole row is the field, not only its text.
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+    }
+}

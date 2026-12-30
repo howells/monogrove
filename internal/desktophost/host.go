@@ -219,24 +219,40 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid setRoot parameters", nil)
 		}
 		return h.setRoot(ctx, params)
-	case desktopprotocol.MethodInvestigate, desktopprotocol.MethodDeferRelease:
-		params, ok := request.Params.(desktopprotocol.InvestigationParams)
+	case desktopprotocol.MethodWritePrompt:
+		params, ok := request.Params.(desktopprotocol.WritePromptParams)
 		if !ok {
-			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid investigation parameters", nil)
+			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid prompt parameters", nil)
 		}
 		if err := lockContext(ctx, &h.session); err != nil {
 			return nil, err
 		}
 		defer h.session.Unlock()
 		service, ok := h.service.(interface {
-			Investigate(context.Context, desktop.InvestigationRequest) (*desktop.Investigation, error)
+			WritePrompt(context.Context, desktop.PromptRequest) (*desktop.Prompt, error)
+		})
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInternal, "prompts unavailable", nil)
+		}
+		return service.WritePrompt(ctx, desktop.PromptRequest{
+			Task: desktop.PromptTask(params.Task), Strategy: desktop.UpdateStrategy(params.Strategy),
+			Packages: params.Packages, ExceptProjects: params.ExceptProjects,
+			ExceptInstructions: params.ExceptInstructions, AddedInstructions: params.AddedInstructions,
+		})
+	case desktopprotocol.MethodDeferRelease:
+		params, ok := request.Params.(desktopprotocol.DeferReleaseParams)
+		if !ok {
+			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid deferRelease parameters", nil)
+		}
+		if err := lockContext(ctx, &h.session); err != nil {
+			return nil, err
+		}
+		defer h.session.Unlock()
+		service, ok := h.service.(interface {
 			DeferRelease(context.Context, string, string, []string, bool) error
 		})
 		if !ok {
-			return nil, newError(desktopprotocol.CodeInternal, "investigation unavailable", nil)
-		}
-		if request.Method == desktopprotocol.MethodInvestigate {
-			return service.Investigate(ctx, desktop.InvestigationRequest{Package: params.Package, Projects: params.Projects})
+			return nil, newError(desktopprotocol.CodeInternal, "deferrals unavailable", nil)
 		}
 		if err := service.DeferRelease(ctx, params.Package, params.Version, params.Projects, params.Deferred); err != nil {
 			return nil, err

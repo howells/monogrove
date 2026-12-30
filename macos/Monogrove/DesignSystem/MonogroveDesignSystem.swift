@@ -82,6 +82,15 @@ enum MonogroveMetrics {
         static let projectNameWidth: CGFloat = 240
     }
 
+    enum Prompt {
+        static let projectsWidth: CGFloat = 256
+        /// A checkbox and its gap, so the text beside ticks and the text without
+        /// them share an edge.
+        static let gutter: CGFloat = 28
+        static let countWidth: CGFloat = 24
+        static let starterWidth: CGFloat = 296
+    }
+
     enum Banner {
         static let updateMinimumHeight: CGFloat = 38
         static let diagnosticsVerticalInset: CGFloat = 7
@@ -97,6 +106,8 @@ enum MonogroveTypography {
     static let packageName = Font.monogrove(size: 12.5)
     static let body = Font.monogrove(size: 12)
     static let metadata = Font.monogrove(size: 12)
+    /// Sentences to be read, such as a prompt.
+    static let reading = Font.monogrove(size: 13)
     static let compact = Font.monogrove(size: 11.5)
     static let control = Font.monogrove(size: 11)
     /// Versions are values, not code: tabular sans keeps columns aligned

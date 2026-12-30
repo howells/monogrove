@@ -136,6 +136,36 @@ func TestProjectsCanDisagreeAboutWhereAPackageComesFrom(t *testing.T) {
 	}
 }
 
+// One of your own packages, installed from npm in one project and named without a
+// lockfile in another: npm can say its newest version, but OSV isn't asked.
+func TestAnInstalledPackageIsLookedUpWhereItCameFrom(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := realTempDir(t)
+	writeSettings(t, root, map[string]string{".npmrc": "//registry.npmjs.org/:_authToken=secret\n"})
+	projects := []scanner.Project{
+		{Path: filepath.Join(root, "installed"), Dependencies: []scanner.Dependency{{Name: "@acme/schema"}}},
+		{Path: filepath.Join(root, "listed"), Dependencies: []scanner.Dependency{{Name: "@acme/schema", Doubt: "no lockfile"}, {Name: "@acme/secret", Doubt: "no lockfile"}}},
+	}
+	var asked []string
+	client := New(WithNPMConfigFromRoot(root), WithoutCache(), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Host+r.URL.Path)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"dist-tags":{"latest":"2.0.0"},"versions":{"2.0.0":{}}}`)), Request: r}, nil
+	})}))
+	client.UseProjects(projects, []scanner.ResolvedNode{{ProjectPath: projects[0].Path, Name: "@acme/schema"}})
+
+	info, err := client.FetchLatest(context.Background(), "@acme/schema")
+	if err != nil || info.LatestVersion != "2.0.0" {
+		t.Errorf("info = %+v, error = %v", info, err)
+	}
+	if client.AdvisoryLookupAllowed("@acme/schema") {
+		t.Error("OSV may be asked about a package from an account you're signed in to")
+	}
+	if _, err := client.FetchLatest(context.Background(), "@acme/secret"); err == nil || len(asked) != 1 {
+		t.Errorf("a package no lockfile shows was looked up: error = %v, asked = %v", err, asked)
+	}
+}
+
 func TestCredentialsStayWithTheirRegistry(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for name, location := range map[string]string{

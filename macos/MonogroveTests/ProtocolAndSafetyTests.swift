@@ -12,13 +12,13 @@ final class ProtocolAndSafetyTests: XCTestCase {
             .appending(path: "contracts/desktop-v1")
 
         let requestLines = try lines(in: directory.appending(path: "requests.ndjson"))
-        XCTAssertEqual(requestLines.count, 11)
+        XCTAssertEqual(requestLines.count, 12)
         for line in requestLines {
             _ = try JSONDecoder().decode(ProtocolRequest.self, from: line)
         }
 
         let responseLines = try lines(in: directory.appending(path: "responses.ndjson"))
-        XCTAssertEqual(responseLines.count, 11)
+        XCTAssertEqual(responseLines.count, 12)
         try assertTypedResponse(responseLines[0], as: BootstrapResponse.self)
         try assertTypedResponse(responseLines[1], as: SetRootResponse.self)
         try assertTypedResponse(responseLines[2], as: Snapshot.self)
@@ -38,6 +38,7 @@ final class ProtocolAndSafetyTests: XCTestCase {
         ) = try ProtocolFrame.decodeStrict(from: responseLines[10]) else {
             return XCTFail("Expected the typed stale-plan failure")
         }
+        try assertTypedResponse(responseLines[11], as: WrittenPrompt.self)
 
         let eventLines = try lines(in: directory.appending(path: "events.ndjson"))
         XCTAssertEqual(eventLines.count, 2)

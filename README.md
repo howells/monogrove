@@ -25,6 +25,7 @@ monogrove                                  # open the terminal app
 monogrove outdated                         # list outdated packages
 monogrove review                           # security findings and upgrades
 monogrove update zod --all --dry-run       # preview the commands
+monogrove prompt zod                       # write a prompt for your coding agent
 ```
 
 Updating needs the plan from a dry run, so nothing runs that you haven't seen. Run `monogrove help` for the rest.

@@ -77,7 +77,8 @@ enum Severity: String, Codable, CaseIterable, Comparable, Sendable {
     var isOutdated: Bool { self > .current }
 
     var title: String {
-        self == .unknown ? "Unknown" : rawValue.capitalized
+        // A High advisory raises a package to this as well as a Critical one.
+        self == .critical ? "Vulnerable" : rawValue.capitalized
     }
 }
 
@@ -131,7 +132,6 @@ struct DependencyGuidance: Codable, Equatable, Sendable, Identifiable {
     let effort: String
     let whenToIgnore: String
     let recommendation: String
-    let prompt: String?
     let reviewedAt: String?
 }
 
@@ -292,10 +292,53 @@ struct ReleaseEvidence: Codable, Equatable, Sendable, Identifiable {
     let deferredProjects: [String]?
     var id: String { package + "@" + version }
 }
-struct InvestigationDraft: Codable, Equatable, Sendable, Identifiable {
-    var prompt: String
-    let directory: String
-    var id: String { directory }
+
+/// A prompt from the helper, in parts so each line can be ticked. `text` is what
+/// gets copied, and is empty when nothing is chosen.
+struct WrittenPrompt: Codable, Equatable, Sendable {
+    let packages: [PromptPackage]
+    let projects: [PromptProject]
+    let title: String
+    let scope: String
+    let folders: [PromptFolder]
+    let instructions: [PromptInstruction]
+    let ending: String
+    let text: String
+
+    /// Roughly how many tokens a long prompt takes, at four characters each. Nil
+    /// for one an agent can easily read.
+    var longTokenCount: Int? {
+        let tokens = text.utf8.count / 4
+        return tokens < 20_000 ? nil : tokens / 1_000 * 1_000
+    }
+}
+struct PromptPackage: Codable, Equatable, Sendable, Identifiable {
+    let name: String
+    let severity: String
+    let projects: Int
+    var id: String { name }
+}
+struct PromptProject: Codable, Equatable, Sendable, Identifiable {
+    let name: String
+    let changes: Int
+    var id: String { name }
+}
+struct PromptFolder: Codable, Equatable, Sendable, Identifiable {
+    let path: String
+    let changes: [PromptChange]
+    var id: String { path }
+}
+struct PromptChange: Codable, Equatable, Sendable {
+    let package: String
+    let projects: [String]
+    let versions: String
+    let note: String?
+}
+struct PromptInstruction: Codable, Equatable, Sendable, Identifiable {
+    let id: String
+    let text: String
+    let included: Bool
+    var isAdded: Bool { id.hasPrefix("added:") }
 }
 
 struct ObservedDependency: Codable, Equatable, Sendable { let project: String; let version: String; let advisoryStatus: String; let remainingAdvisories: [String]? }

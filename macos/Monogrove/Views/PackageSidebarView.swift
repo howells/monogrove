@@ -124,27 +124,11 @@ private struct PackageSummary: View {
 }
 
 private struct PackageSearchField: View {
-    @Environment(MonogroveTheme.self) private var theme
-    @FocusState private var focused: Bool
-
     let coordinator: AppCoordinator
 
     var body: some View {
-        HStack(spacing: MonogroveMetrics.Layout.iconGap) {
-            MonogroveIcon(name: "LucideSearch", size: MonogroveMetrics.Layout.iconColumn)
-                .foregroundStyle(theme.mutedSoft)
-                .accessibilityHidden(true)
-            TextField("Filter packages", text: searchBinding)
-                .font(MonogroveTypography.compact)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .accessibilityLabel("Filter packages")
-        }
-        .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .frame(height: MonogroveMetrics.Layout.bandHeight)
-        // The whole row is the field, not only its text.
-        .contentShape(Rectangle())
-        .onTapGesture { focused = true }
+        FilterField(label: "Filter packages", text: searchBinding)
+            .padding(.horizontal, MonogroveMetrics.Layout.edge)
     }
 
     private var searchBinding: Binding<String> {

@@ -286,10 +286,19 @@ func decodeMethodParams(method string, raw []byte) (any, error) {
 			return nil, fmt.Errorf("invalid parameters for %s", method)
 		}
 		return params, nil
-	case MethodInvestigate, MethodDeferRelease:
-		var params InvestigationParams
-		if err := decodeStrict(raw, &params); err != nil || params.Package == "" || len(params.Projects) == 0 || len(params.Projects) > 10 {
-			return nil, fmt.Errorf("select a package and one to ten projects")
+	case MethodWritePrompt:
+		var params WritePromptParams
+		if err := decodeStrict(raw, &params); err != nil ||
+			len(params.Packages) > MaxCollectionItems ||
+			len(params.ExceptProjects) > MaxCollectionItems {
+			return nil, fmt.Errorf("invalid parameters for %s", method)
+		}
+		return params, nil
+	case MethodDeferRelease:
+		var params DeferReleaseParams
+		if err := decodeStrict(raw, &params); err != nil || params.Package == "" || params.Version == "" ||
+			len(params.Projects) == 0 || len(params.Projects) > MaxCollectionItems {
+			return nil, fmt.Errorf("select a package and its projects")
 		}
 		return params, nil
 	case MethodAdvisoryPermission:

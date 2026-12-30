@@ -243,6 +243,21 @@ func uiWorkflowResponse(for request: [String: Any]) -> Data {
     return encoded(["id": id, "result": result])
 }
 
+/// Writes the chosen packages back as the prompt, and fails for one called "broken".
+func promptResponse(for request: [String: Any]) -> Data {
+    let id = request["id"] as! String
+    let params = request["params"] as? [String: Any]
+    let packages = params?["packages"] as? [String] ?? []
+    if packages.contains("broken") {
+        return encoded(["id": id, "error": ["code": "desktop/failed", "message": "Couldn't read the last scan."]])
+    }
+    usleep(20_000)
+    return encoded(["id": id, "result": [
+        "packages": [], "projects": [], "title": "", "scope": "", "folders": [], "instructions": [], "ending": "",
+        "text": packages.joined(separator: " ")
+    ]])
+}
+
 while let line = readLine() {
     guard let data = line.data(using: .utf8),
           let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -278,6 +293,8 @@ while let line = readLine() {
         write(largeSnapshotResponse(for: request))
     case "progress-burst":
         write(progressBurstResponse(for: request))
+    case "prompt":
+        write(promptResponse(for: request))
     case "ui-workflow":
         write(uiWorkflowResponse(for: request))
     case "oversized":

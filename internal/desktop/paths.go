@@ -107,3 +107,15 @@ func pathIsWithinRoot(root, path string) bool {
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
+
+// HomePath shortens a folder inside the home folder to ~, as a shell would read it.
+func HomePath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if relative, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(relative) {
+		return filepath.Join("~", relative)
+	}
+	return path
+}

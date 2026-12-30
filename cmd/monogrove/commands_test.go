@@ -29,7 +29,7 @@ func TestEveryCommandKnowsItsOwnFields(t *testing.T) {
 		{packageSpreadResponse{}, "worstSeverity"},
 		{checkResponse{}, "health"},
 		{reviewResponse{}, "findings"},
-		{desktop.Investigation{}, "prompt"},
+		{desktop.Prompt{}, "text"},
 		{deferResponse{}, "deferred"},
 		{permissionResponse{}, "allowed"},
 		{desktop.UpdatePlan{}, "planId"},

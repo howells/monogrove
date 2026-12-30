@@ -93,7 +93,7 @@ func Analyze(
 			info, found := registryData[registryName]
 			if found {
 				dep.Latest = info.LatestVersion
-				dep.Severity = classifySeverity(dep.Current, dep.Latest)
+				dep.Severity = ClassifySeverity(dep.Current, dep.Latest)
 				dep.Drift = dep.Severity
 			}
 			// Packages missing from the registry data keep an Unknown severity.
@@ -281,11 +281,11 @@ func worseRating(a, b string) string {
 	return a
 }
 
-// classifySeverity compares two version strings and returns how significant
+// ClassifySeverity compares two version strings and returns how significant
 // the version drift is. Advisories are handled separately, in Analyze. It is
 // Unknown when either isn't a version, such as the range "1.x || 2.x" of a
 // project with no lockfile.
-func classifySeverity(current, latest string) scanner.UpdateSeverity {
+func ClassifySeverity(current, latest string) scanner.UpdateSeverity {
 	current = normalizeVersion(current)
 	latest = normalizeVersion(latest)
 	if current == "" || latest == "" {

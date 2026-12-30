@@ -10,13 +10,7 @@ struct PackageDetail: View {
             if let package = coordinator.selectedPackage {
                 SelectedPackageDetail(package: package, coordinator: coordinator)
             } else {
-                ContentUnavailableView(
-                    "Select a package",
-                    systemImage: "shippingbox",
-                    description: Text(
-                        "Choose a package from the sidebar to inspect its versions and projects."
-                    )
-                )
+                ContentUnavailableView("Select a package", systemImage: "shippingbox")
             }
         }
         .background(theme.surface)
@@ -77,6 +71,10 @@ private struct PackageDetailHeader: View {
             if package.checks != nil {
                 AdvisoryPermissionMenu(package: package, coordinator: coordinator)
             }
+            Button("Write prompt", action: writePrompt)
+                .buttonStyle(MonogroveButtonStyle())
+                .disabled(package.worstSeverity == .current || coordinator.selection.selectedUsageProjectNames.isEmpty)
+                .help("Write a prompt for your coding agent")
             reviewButton
         }
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
@@ -130,6 +128,15 @@ private struct PackageDetailHeader: View {
         .accessibilityLabel("Dry run")
         .accessibilityValue(ReviewFormat.count(selectedProjectCount, "project"))
         .accessibilityHint("Creates a dry-run plan. It does not change project files.")
+    }
+
+    private func writePrompt() {
+        coordinator.openPrompt(
+            .update,
+            strategy: coordinator.update.strategy,
+            package: package.name,
+            projects: coordinator.selection.selectedUsageProjectNames
+        )
     }
 
     private func reviewUpdate() {

@@ -33,8 +33,8 @@ func TestClassifySeverity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := classifySeverity(tt.current, tt.latest); got != tt.want {
-				t.Fatalf("classifySeverity(%q, %q) = %v, want %v", tt.current, tt.latest, got, tt.want)
+			if got := ClassifySeverity(tt.current, tt.latest); got != tt.want {
+				t.Fatalf("ClassifySeverity(%q, %q) = %v, want %v", tt.current, tt.latest, got, tt.want)
 			}
 		})
 	}
