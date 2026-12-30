@@ -522,18 +522,6 @@ func TestScanExpandsNpmWorkspaces(t *testing.T) {
 	if web.MonorepoRoot != canonicalMonorepoDir {
 		t.Fatalf("MonorepoRoot = %q, want %q", web.MonorepoRoot, canonicalMonorepoDir)
 	}
-	if web.IsMonorepoRoot {
-		t.Fatalf("workspace package should not be flagged as monorepo root")
-	}
-
-	// Root project should be flagged as monorepo root
-	rootProj := findProject(result.Projects, "next-forge")
-	if rootProj == nil {
-		t.Fatalf("monorepo root project not found")
-	}
-	if !rootProj.IsMonorepoRoot {
-		t.Fatalf("monorepo root should be flagged IsMonorepoRoot")
-	}
 }
 
 // TestScanExpandsPnpmWorkspaces confirms that pnpm-workspace.yaml is parsed
@@ -1014,25 +1002,6 @@ func TestScanFindsReposInGroupingFolders(t *testing.T) {
 	// The nested subfolder of a real project must not leak in as its own project.
 	if findProject(result.Projects, "normal-frontend") != nil {
 		t.Fatalf("normal/frontend should not be surfaced as a top-level project")
-	}
-
-	// Grouped repos carry their grouping folder; flat repos and workspace
-	// members of a top-level monorepo do not.
-	wantGroup := map[string]string{
-		"solo":              "",
-		"normal":            "",
-		"repo-a":            "group",
-		"mono":              "group",
-		"mono/packages/lib": "group",
-	}
-	for name, want := range wantGroup {
-		p := findProject(result.Projects, name)
-		if p == nil {
-			t.Fatalf("project %q not found", name)
-		}
-		if p.GroupDir != want {
-			t.Fatalf("project %q GroupDir = %q, want %q", name, p.GroupDir, want)
-		}
 	}
 }
 

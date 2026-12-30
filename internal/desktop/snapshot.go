@@ -26,9 +26,7 @@ type GraphSummary struct {
 
 // Snapshot is the complete data model needed by the first desktop screen.
 //
-// Projects holds the analyzed (filtered) subset; AvailableProjects holds
-// every project under the root so the picker UI can present the full list
-// regardless of the active filter.
+// Projects are the analyzed ones, which ProjectFilter can narrow.
 type Snapshot struct {
 	Graph             *GraphSummary            `json:"graph,omitempty"`
 	Findings          []SecurityFinding        `json:"findings,omitempty"`
@@ -38,7 +36,6 @@ type Snapshot struct {
 	Stats             Stats                    `json:"stats"`
 	Packages          []PackageSpread          `json:"packages"`
 	Projects          []Project                `json:"projects"`
-	AvailableProjects []ProjectListing         `json:"availableProjects"`
 	Repositories      []Repository             `json:"repositories"`
 	StarredPackages   []string                 `json:"starredPackages"`
 	ProjectFilter     []string                 `json:"projectFilter"`
@@ -51,21 +48,6 @@ type Snapshot struct {
 type RegistryError struct {
 	Package string `json:"package"`
 	Reason  string `json:"reason"`
-}
-
-// ProjectListing is a project as the picker shows it, available without
-// analysis.
-//
-// MonorepoRoot is the path to the parent monorepo, empty for standalone
-// projects. IsMonorepoRoot is true for the monorepo itself. The picker builds
-// its tree from the two.
-type ProjectListing struct {
-	Name           string `json:"name"`
-	Path           string `json:"path"`
-	PackageManager string `json:"packageManager"`
-	MonorepoRoot   string `json:"monorepoRoot,omitempty"`
-	IsMonorepoRoot bool   `json:"isMonorepoRoot,omitempty"`
-	Group          string `json:"group,omitempty"`
 }
 
 type Stats struct {
@@ -153,21 +135,6 @@ func NewSnapshot(result *groveapp.LoadResult, projectFilter []string, prefs *con
 		return projects[i].Name < projects[j].Name
 	})
 
-	available := make([]ProjectListing, 0, len(result.AllProjects))
-	for _, project := range result.AllProjects {
-		available = append(available, ProjectListing{
-			Name:           project.Name,
-			Path:           project.Path,
-			PackageManager: project.PackageManager.String(),
-			MonorepoRoot:   project.MonorepoRoot,
-			IsMonorepoRoot: project.IsMonorepoRoot,
-			Group:          project.GroupDir,
-		})
-	}
-	sort.Slice(available, func(i, j int) bool {
-		return available[i].Name < available[j].Name
-	})
-
 	packages := make([]PackageSpread, 0, len(result.Spreads))
 	for _, spread := range result.Spreads {
 		packages = append(packages, newPackageSpread(spread, result.AdvisoryData))
@@ -225,7 +192,6 @@ func NewSnapshot(result *groveapp.LoadResult, projectFilter []string, prefs *con
 		},
 		Packages:          packages,
 		Projects:          projects,
-		AvailableProjects: available,
 		Repositories:      newRepositories(result, prefs),
 		StarredPackages:   starredPackages(prefs),
 		ProjectFilter:     filter,

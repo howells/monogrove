@@ -31,7 +31,7 @@ func TestProjectsAreGroupedByGitCheckout(t *testing.T) {
 	git("init", in("tool")) // no commits, and no package.json at its top
 
 	result := &LoadResult{Scan: &scanner.ScanResult{RootDir: root, Projects: []scanner.Project{
-		{Name: "market", Path: in("market"), MonorepoRoot: in("market"), IsMonorepoRoot: true},
+		{Name: "market", Path: in("market"), MonorepoRoot: in("market")},
 		{Name: "market/apps/web", Path: in("market", "apps", "web"), MonorepoRoot: in("market")},
 		{Name: "site", Path: in("tool", "site")},
 		{Name: "loose", Path: in("client", "loose")},

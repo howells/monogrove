@@ -14,7 +14,6 @@ struct Snapshot: Codable, Equatable, Sendable {
     var packages: [PackageSpread]
     var projects: [Project]
     var outdatedPackageCount: Int { packages.count { $0.worstSeverity.isOutdated } }
-    var availableProjects: [ProjectListing]
     var repositories: [Repository] = []
     var starredPackages: [String] = []
     var projectFilter: [String]
@@ -48,16 +47,6 @@ struct Project: Codable, Equatable, Sendable, Identifiable {
     let packageManager: String
     let dependencyCount: Int
     let outdatedCount: Int
-    var id: String { path }
-}
-
-struct ProjectListing: Codable, Equatable, Sendable, Identifiable {
-    let name: String
-    let path: String
-    let packageManager: String
-    let monorepoRoot: String?
-    let isMonorepoRoot: Bool?
-    let group: String?
     var id: String { path }
 }
 

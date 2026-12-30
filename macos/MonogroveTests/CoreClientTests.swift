@@ -332,7 +332,7 @@ final class CoreClientTests: XCTestCase {
         let snapshot = try await client.load()
         XCTAssertEqual(snapshot.rootDir, canonicalWorkspace)
         XCTAssertEqual(snapshot.stats.totalProjects, 1)
-        XCTAssertTrue(snapshot.availableProjects.contains { $0.name == "fixture" })
+        XCTAssertTrue(snapshot.projects.contains { $0.name == "fixture" })
         XCTAssertTrue(snapshot.packages.contains { $0.name == "@fixture/progress" })
 
         let progress = await recorder.loadProgressEvents()

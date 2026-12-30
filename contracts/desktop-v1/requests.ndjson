@@ -2,13 +2,11 @@
 {"id":"00000000-0000-0000-0000-000000000002","method":"setRoot","params":{"rootDir":"/Users/example/Sites"}}
 {"id":"00000000-0000-0000-0000-000000000003","method":"load","params":{"projectFilter":["alpha","mono/apps/web"]}}
 {"id":"00000000-0000-0000-0000-000000000004","method":"dryRunUpdate","params":{"package":"react","projects":["alpha"],"strategy":"latest"}}
-{"id":"00000000-0000-0000-0000-000000000005","method":"dryRunProjectUpdateAll","params":{"projects":["alpha"],"strategy":"nextMajor"}}
-{"id":"00000000-0000-0000-0000-000000000006","method":"runUpdate","params":{"planId":"plan-123","package":"react","projects":["alpha"],"strategy":"latest"}}
-{"id":"00000000-0000-0000-0000-000000000007","method":"runProjectUpdateAll","params":{"planId":"plan-456","projects":["alpha"],"strategy":"currentRange"}}
-{"id":"00000000-0000-0000-0000-000000000008","method":"checkForUpdate","params":{"currentVersion":"0.3.0","currentOS":"26.0"}}
-{"id":"00000000-0000-0000-0000-000000000009","method":"installCLI","params":{}}
-{"id":"00000000-0000-0000-0000-000000000010","method":"cancel","params":{"requestId":"00000000-0000-0000-0000-000000000003"}}
-{"id":"00000000-0000-0000-0000-000000000011","method":"dryRunUpdate","params":{"package":"react","version":"19.0.0","projects":["alpha"],"strategy":"security"}}
-{"id":"00000000-0000-0000-0000-000000000012","method":"writePrompt","params":{"task":"update","strategy":"latest","packages":["react"],"projects":["/Users/example/Sites/alpha","/Users/example/Sites/beta"],"exceptProjects":["/Users/example/Sites/beta"],"instructions":{"commit":true},"ownInstructions":["Keep the summary short."]}}
-{"id":"00000000-0000-0000-0000-000000000013","method":"starPackage","params":{"package":"react","starred":true}}
-{"id":"00000000-0000-0000-0000-000000000014","method":"markProject","params":{"path":"/Users/example/Sites/alpha","mark":"starred"}}
+{"id":"00000000-0000-0000-0000-000000000005","method":"runUpdate","params":{"planId":"plan-123","package":"react","projects":["alpha"],"strategy":"latest"}}
+{"id":"00000000-0000-0000-0000-000000000006","method":"checkForUpdate","params":{"currentVersion":"0.3.0","currentOS":"26.0"}}
+{"id":"00000000-0000-0000-0000-000000000007","method":"installCLI","params":{}}
+{"id":"00000000-0000-0000-0000-000000000008","method":"cancel","params":{"requestId":"00000000-0000-0000-0000-000000000003"}}
+{"id":"00000000-0000-0000-0000-000000000009","method":"dryRunUpdate","params":{"package":"react","version":"19.0.0","projects":["alpha"],"strategy":"security"}}
+{"id":"00000000-0000-0000-0000-000000000010","method":"writePrompt","params":{"task":"update","strategy":"latest","packages":["react"],"projects":["/Users/example/Sites/alpha","/Users/example/Sites/beta"],"exceptProjects":["/Users/example/Sites/beta"],"instructions":{"commit":true},"ownInstructions":["Keep the summary short."]}}
+{"id":"00000000-0000-0000-0000-000000000011","method":"starPackage","params":{"package":"react","starred":true}}
+{"id":"00000000-0000-0000-0000-000000000012","method":"markProject","params":{"path":"/Users/example/Sites/alpha","mark":"starred"}}

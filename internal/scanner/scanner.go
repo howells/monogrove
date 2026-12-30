@@ -186,8 +186,6 @@ type Project struct {
 	PackageManager PackageManager // Which package manager this project uses
 	LastScanned    time.Time      // When we last scanned this project
 	MonorepoRoot   string         // Path to monorepo root, empty if standalone
-	IsMonorepoRoot bool           // True if this Project is itself a monorepo root
-	GroupDir       string         // Name of the grouping folder this repo lives in (e.g. "client-work"), empty for flat/top-level projects
 }
 
 // HealthSummary counts dependencies by severity, e.g. {Current: 6, Minor: 2, Major: 1}.
@@ -802,31 +800,6 @@ func isGroupingDir(dir string) bool {
 	return os.IsNotExist(err)
 }
 
-// groupDirFor returns the name of the grouping folder a project lives in, e.g.
-// "client-work" for ~/Sites/client-work/web. It returns "" for projects directly
-// under the root and for workspace members of a top-level monorepo.
-//
-// The anchor is the monorepo root when the project is a workspace member, so a
-// grouped monorepo's packages report the same group as the monorepo itself.
-func groupDirFor(scanRoot, projectDir, monorepoRoot string) string {
-	anchor := projectDir
-	if monorepoRoot != "" {
-		anchor = monorepoRoot
-	}
-	rel, err := filepath.Rel(scanRoot, anchor)
-	if err != nil {
-		return ""
-	}
-	segments := strings.Split(rel, string(filepath.Separator))
-	if len(segments) < 2 {
-		return "" // directly under the root, so not grouped
-	}
-	if isGroupingDir(filepath.Join(scanRoot, segments[0])) {
-		return segments[0]
-	}
-	return ""
-}
-
 // makeNamesUnique renames projects that share a name to their path under the scan
 // root, e.g. "client-a/web" and "client-b/web" instead of two called "web".
 // Updates choose projects by name. It repeats because a new name can match
@@ -946,7 +919,6 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 
 	projectDir := filepath.Dir(manifestPath)
 	projectName := buildProjectName(projectDir, monorepoRoot)
-	isMonorepoRoot := monorepoRoot != "" && projectDir == monorepoRoot
 
 	// A package can be listed in several sections. npm goes by the first of these.
 	deps := []Dependency{}
@@ -977,8 +949,6 @@ func (s *scanState) parseProject(ctx context.Context, entry manifestEntry) (*Pro
 		PackageManager: entry.pm,
 		LastScanned:    time.Now(),
 		MonorepoRoot:   monorepoRoot,
-		IsMonorepoRoot: isMonorepoRoot,
-		GroupDir:       groupDirFor(s.root, projectDir, monorepoRoot),
 	}, nil
 }
 

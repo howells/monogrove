@@ -12,35 +12,33 @@ final class ProtocolAndSafetyTests: XCTestCase {
             .appending(path: "contracts/desktop-v1")
 
         let requestLines = try lines(in: directory.appending(path: "requests.ndjson"))
-        XCTAssertEqual(requestLines.count, 14)
+        XCTAssertEqual(requestLines.count, 12)
         for line in requestLines {
             _ = try JSONDecoder().decode(ProtocolRequest.self, from: line)
         }
 
         let responseLines = try lines(in: directory.appending(path: "responses.ndjson"))
-        XCTAssertEqual(responseLines.count, 14)
+        XCTAssertEqual(responseLines.count, 12)
         try assertTypedResponse(responseLines[0], as: BootstrapResponse.self)
         try assertTypedResponse(responseLines[1], as: SetRootResponse.self)
         try assertTypedResponse(responseLines[2], as: Snapshot.self)
         try assertTypedResponse(responseLines[3], as: UpdatePlan.self)
-        try assertTypedResponse(responseLines[4], as: UpdatePlan.self)
-        try assertTypedResponse(responseLines[5], as: UpdateRun.self)
-        try assertTypedResponse(responseLines[6], as: UpdateRun.self)
-        try assertTypedResponse(responseLines[7], as: AppUpdateInfo.self)
-        try assertTypedResponse(responseLines[8], as: JSONValue.self)
-        try assertTypedResponse(responseLines[9], as: JSONValue.self)
+        try assertTypedResponse(responseLines[4], as: UpdateRun.self)
+        try assertTypedResponse(responseLines[5], as: AppUpdateInfo.self)
+        try assertTypedResponse(responseLines[6], as: JSONValue.self)
+        try assertTypedResponse(responseLines[7], as: JSONValue.self)
         guard case .failure(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000011")!,
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000009")!,
             error: ProtocolFailure(
                 code: "desktop/stale-plan",
                 message: "The update plan must be reviewed again."
             )
-        ) = try ProtocolFrame.decodeStrict(from: responseLines[10]) else {
+        ) = try ProtocolFrame.decodeStrict(from: responseLines[8]) else {
             return XCTFail("Expected the typed stale-plan failure")
         }
-        try assertTypedResponse(responseLines[11], as: WrittenPrompt.self)
-        try assertTypedResponse(responseLines[12], as: EmptyParams.self)
-        try assertTypedResponse(responseLines[13], as: EmptyParams.self)
+        try assertTypedResponse(responseLines[9], as: WrittenPrompt.self)
+        try assertTypedResponse(responseLines[10], as: EmptyParams.self)
+        try assertTypedResponse(responseLines[11], as: EmptyParams.self)
 
         let eventLines = try lines(in: directory.appending(path: "events.ndjson"))
         XCTAssertEqual(eventLines.count, 2)
@@ -57,7 +55,7 @@ final class ProtocolAndSafetyTests: XCTestCase {
         )
         guard case .event(
             name: "updateProgress",
-            requestID: UUID(uuidString: "00000000-0000-0000-0000-000000000006"),
+            requestID: UUID(uuidString: "00000000-0000-0000-0000-000000000005"),
             payload: let updatePayload
         ) = try ProtocolFrame.decodeStrict(from: eventLines[1]) else {
             return XCTFail("Expected the typed update progress event")
@@ -125,7 +123,7 @@ final class ProtocolAndSafetyTests: XCTestCase {
         {
           "rootDir":"/tmp",
           "stats":{"totalProjects":0,"totalDependencies":0,"uniqueDependencies":0,"currentCount":0,"patchCount":0,"minorCount":0,"majorCount":0,"criticalCount":0,"scanTimeMs":1},
-          "packages":[],"projects":[],"availableProjects":[],"repositories":[],"starredPackages":[],"projectFilter":[],
+          "packages":[],"projects":[],"repositories":[],"starredPackages":[],"projectFilter":[],
           "registryErrors":0,"advisoryErrors":0
         }
         """
@@ -150,16 +148,7 @@ final class ProtocolAndSafetyTests: XCTestCase {
                 strategy: .latest
             ))
         )
-        let bulk = ProtocolRequest(
-            id: UUID(),
-            method: .dryRunProjectUpdateAll,
-            params: try JSONValue.encode(ProjectUpdateRequest(
-                planId: nil,
-                projects: ["alpha", "web"],
-                strategy: .nextMajor
-            ))
-        )
-        for request in [load, run, bulk] {
+        for request in [load, run] {
             let encoded = try JSONEncoder().encode(request)
             let text = String(decoding: encoded, as: UTF8.self)
             XCTAssertTrue(text.contains("\"alpha\""))

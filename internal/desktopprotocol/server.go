@@ -33,12 +33,6 @@ type updateParamsWire struct {
 	Strategy json.RawMessage `json:"strategy"`
 }
 
-type projectUpdateParamsWire struct {
-	PlanID   string          `json:"planId,omitempty"`
-	Projects []string        `json:"projects"`
-	Strategy json.RawMessage `json:"strategy"`
-}
-
 type Server struct {
 	handler Handler
 	input   io.Reader
@@ -350,20 +344,6 @@ func decodeMethodParams(method string, raw []byte) (any, error) {
 		return UpdateParams{
 			PlanID: wire.PlanID, Package: wire.Package, Version: wire.Version,
 			Projects: wire.Projects, Strategy: strategy,
-		}, nil
-	case MethodDryRunProjectAll, MethodRunProjectAll:
-		var wire projectUpdateParamsWire
-		if err := decodeStrict(raw, &wire); err != nil ||
-			len(wire.Projects) == 0 ||
-			len(wire.Projects) > MaxCollectionItems {
-			return nil, fmt.Errorf("invalid parameters for %s", method)
-		}
-		strategy, err := decodeStrategy(wire.Strategy)
-		if err != nil {
-			return nil, err
-		}
-		return ProjectUpdateParams{
-			PlanID: wire.PlanID, Projects: wire.Projects, Strategy: strategy,
 		}, nil
 	case MethodCheckForUpdate:
 		var params CheckForUpdateParams

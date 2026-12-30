@@ -20,7 +20,6 @@ enum PreviewFixtures {
             ),
             packages: packages,
             projects: [],
-            availableProjects: [],
             repositories: repositories,
             starredPackages: starred ? ["@acme/schema", "next", "typescript"] : [],
             projectFilter: [],

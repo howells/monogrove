@@ -10,9 +10,7 @@ enum DesktopMethod: String, Codable, Sendable {
     case starPackage
     case markProject
     case dryRunUpdate
-    case dryRunProjectUpdateAll
     case runUpdate
-    case runProjectUpdateAll
     case checkForUpdate
     case installCLI
     case cancel
@@ -349,12 +347,6 @@ struct UpdateRequest: Codable, Sendable {
     let package: String
     /// The affected version a security fix is for.
     var version: String?
-    let projects: [String]
-    let strategy: UpdateStrategy?
-}
-
-struct ProjectUpdateRequest: Codable, Sendable {
-    var planId: String?
     let projects: [String]
     let strategy: UpdateStrategy?
 }

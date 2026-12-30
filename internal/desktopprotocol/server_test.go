@@ -159,16 +159,14 @@ func TestServerRejectsExplicitEmptyOrNullStrategy(t *testing.T) {
 	input := strings.Join([]string{
 		`{"id":"update-empty","method":"dryRunUpdate","params":{"package":"react","projects":["a"],"strategy":""}}`,
 		`{"id":"update-null","method":"dryRunUpdate","params":{"package":"react","projects":["a"],"strategy":null}}`,
-		`{"id":"project-empty","method":"dryRunProjectUpdateAll","params":{"projects":["a"],"strategy":""}}`,
-		`{"id":"project-null","method":"dryRunProjectUpdateAll","params":{"projects":["a"],"strategy":null}}`,
 	}, "\n") + "\n"
 	envelopes := runServer(t, input, handlerFunc(func(_ context.Context, _ Request, _ EventEmitter) (any, error) {
 		t.Fatal("handler must not run")
 		return nil, nil
 	}))
 
-	if len(envelopes) != 4 {
-		t.Fatalf("responses = %d, want 4", len(envelopes))
+	if len(envelopes) != 2 {
+		t.Fatalf("responses = %d, want 2", len(envelopes))
 	}
 	for _, envelope := range envelopes {
 		if envelope.Error == nil || envelope.Error.Code != CodeInvalidParams {

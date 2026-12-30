@@ -109,10 +109,6 @@ func (s *fakeService) DryRunUpdate(context.Context, desktop.UpdateRequest) (*des
 	return &desktop.UpdatePlan{PlanID: "plan"}, nil
 }
 
-func (s *fakeService) DryRunProjectUpdateAll(context.Context, desktop.ProjectUpdateRequest) (*desktop.UpdatePlan, error) {
-	return &desktop.UpdatePlan{PlanID: "project-plan"}, nil
-}
-
 func (s *fakeService) RunUpdate(ctx context.Context, _ desktop.UpdateRequest, progress func(desktop.UpdateProgress)) (*desktop.UpdateRun, error) {
 	if s.runStarted != nil {
 		s.runOnce.Do(func() { close(s.runStarted) })
@@ -128,10 +124,6 @@ func (s *fakeService) RunUpdate(ctx context.Context, _ desktop.UpdateRequest, pr
 		}
 	}
 	return &desktop.UpdateRun{Package: "react", Count: 1, Updated: 1}, nil
-}
-
-func (s *fakeService) RunProjectUpdateAll(context.Context, desktop.ProjectUpdateRequest, func(desktop.UpdateProgress)) (*desktop.UpdateRun, error) {
-	return &desktop.UpdateRun{Package: "all packages"}, nil
 }
 
 func TestBootstrapTreatsMissingMalformedAndInvalidConfigAsSetup(t *testing.T) {

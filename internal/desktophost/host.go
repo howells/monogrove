@@ -42,9 +42,7 @@ type Service interface {
 	SetRootDir(string)
 	Load(context.Context, []string, func(desktop.LoadProgress)) (*desktop.Snapshot, error)
 	DryRunUpdate(context.Context, desktop.UpdateRequest) (*desktop.UpdatePlan, error)
-	DryRunProjectUpdateAll(context.Context, desktop.ProjectUpdateRequest) (*desktop.UpdatePlan, error)
 	RunUpdate(context.Context, desktop.UpdateRequest, func(desktop.UpdateProgress)) (*desktop.UpdateRun, error)
-	RunProjectUpdateAll(context.Context, desktop.ProjectUpdateRequest, func(desktop.UpdateProgress)) (*desktop.UpdateRun, error)
 }
 
 type dependencies struct {
@@ -326,24 +324,12 @@ func (h *Host) Handle(ctx context.Context, request desktopprotocol.Request, emit
 			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid dryRunUpdate parameters", nil)
 		}
 		return h.dryRunUpdate(ctx, params)
-	case desktopprotocol.MethodDryRunProjectAll:
-		params, ok := request.Params.(desktopprotocol.ProjectUpdateParams)
-		if !ok {
-			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid dryRunProjectUpdateAll parameters", nil)
-		}
-		return h.dryRunProjectUpdateAll(ctx, params)
 	case desktopprotocol.MethodRunUpdate:
 		params, ok := request.Params.(desktopprotocol.UpdateParams)
 		if !ok {
 			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid runUpdate parameters", nil)
 		}
 		return h.runUpdate(ctx, params, emit)
-	case desktopprotocol.MethodRunProjectAll:
-		params, ok := request.Params.(desktopprotocol.ProjectUpdateParams)
-		if !ok {
-			return nil, newError(desktopprotocol.CodeInvalidParams, "invalid runProjectUpdateAll parameters", nil)
-		}
-		return h.runProjectUpdateAll(ctx, params, emit)
 	case desktopprotocol.MethodCheckForUpdate:
 		params, ok := request.Params.(desktopprotocol.CheckForUpdateParams)
 		if !ok {
@@ -673,30 +659,6 @@ func (h *Host) dryRunUpdate(ctx context.Context, params desktopprotocol.UpdatePa
 	return plan, nil
 }
 
-func (h *Host) dryRunProjectUpdateAll(ctx context.Context, params desktopprotocol.ProjectUpdateParams) (any, error) {
-	if h.isUpdateExecuting() {
-		return nil, newError(desktopprotocol.CodeBusy, "an update is already executing", nil)
-	}
-	if err := lockContext(ctx, &h.session); err != nil {
-		return nil, err
-	}
-	defer h.session.Unlock()
-	if h.isUpdateExecuting() {
-		return nil, newError(desktopprotocol.CodeBusy, "an update is already executing", nil)
-	}
-	plan, err := h.service.DryRunProjectUpdateAll(ctx, desktop.ProjectUpdateRequest{
-		PlanID: params.PlanID, Projects: append([]string(nil), params.Projects...),
-		Strategy: desktop.UpdateStrategy(params.Strategy),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := validatePlanFrameBudget(plan); err != nil {
-		return nil, err
-	}
-	return plan, nil
-}
-
 func (h *Host) runUpdate(ctx context.Context, params desktopprotocol.UpdateParams, emit desktopprotocol.EventEmitter) (any, error) {
 	h.reserveExecution()
 	defer h.releaseExecution()
@@ -709,33 +671,6 @@ func (h *Host) runUpdate(ctx context.Context, params desktopprotocol.UpdateParam
 
 	run, err := h.service.RunUpdate(ctx, desktop.UpdateRequest{
 		PlanID: params.PlanID, Package: params.Package, Projects: append([]string(nil), params.Projects...),
-		Strategy: desktop.UpdateStrategy(params.Strategy),
-	}, updateProgressEmitter(emit))
-	if err != nil {
-		return nil, err
-	}
-	if !fitUpdateRunFrameBudget(run) {
-		return nil, newError(
-			desktopprotocol.CodeOutcomeUnknown,
-			"the update finished, but the output was too large to display; rescan before continuing",
-			nil,
-		)
-	}
-	return run, nil
-}
-
-func (h *Host) runProjectUpdateAll(ctx context.Context, params desktopprotocol.ProjectUpdateParams, emit desktopprotocol.EventEmitter) (any, error) {
-	h.reserveExecution()
-	defer h.releaseExecution()
-	if err := lockContext(ctx, &h.session); err != nil {
-		return nil, err
-	}
-	defer h.session.Unlock()
-	h.setUpdateExecuting(true)
-	defer h.setUpdateExecuting(false)
-
-	run, err := h.service.RunProjectUpdateAll(ctx, desktop.ProjectUpdateRequest{
-		PlanID: params.PlanID, Projects: append([]string(nil), params.Projects...),
 		Strategy: desktop.UpdateStrategy(params.Strategy),
 	}, updateProgressEmitter(emit))
 	if err != nil {

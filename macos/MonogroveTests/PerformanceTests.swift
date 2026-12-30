@@ -261,7 +261,6 @@ final class PerformanceTests: XCTestCase {
             ],
             "packages": packages,
             "projects": [],
-            "availableProjects": [],
             "repositories": ["alpha", "beta"].map { project in
                 [
                     "name": project, "path": "/Users/example/Sites/\(project)", "inGit": true, "projects": [project],

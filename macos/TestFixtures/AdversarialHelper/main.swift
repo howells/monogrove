@@ -66,7 +66,6 @@ func makeLargeSnapshotResult() -> Data {
             ]]
         ]],
         "projects": [],
-        "availableProjects": [],
         "repositories": [],
         "starredPackages": [],
         "projectFilter": [],
@@ -151,15 +150,6 @@ func uiSnapshot() -> [String: Any] {
             "outdatedCount": 1
         ]
     }
-    let listings: [[String: Any]] = ["alpha", "beta"].map { project in
-        [
-            "name": project,
-            "path": "/tmp/ui-workflow/\(project)",
-            "packageManager": "pnpm",
-            "isMonorepoRoot": false,
-            "group": "Fixture"
-        ]
-    }
     return [
         "rootDir": "/tmp/ui-workflow",
         "stats": [
@@ -188,7 +178,6 @@ func uiSnapshot() -> [String: Any] {
             ]]
         ]],
         "projects": projects,
-        "availableProjects": listings,
         "repositories": uiRepositories(),
         "starredPackages": [],
         "projectFilter": [],

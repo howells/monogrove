@@ -30,9 +30,7 @@ const (
 	MethodLoad                = "load"
 	MethodAdvisoryPermission  = "setAdvisoryPermission"
 	MethodDryRunUpdate        = "dryRunUpdate"
-	MethodDryRunProjectAll    = "dryRunProjectUpdateAll"
 	MethodRunUpdate           = "runUpdate"
-	MethodRunProjectAll       = "runProjectUpdateAll"
 	MethodCheckForUpdate      = "checkForUpdate"
 	MethodInstallCLI          = "installCLI"
 	MethodCancel              = "cancel"
@@ -92,12 +90,6 @@ type UpdateParams struct {
 	PlanID   string   `json:"planId,omitempty"`
 	Package  string   `json:"package"`
 	Version  string   `json:"version,omitempty"`
-	Projects []string `json:"projects"`
-	Strategy string   `json:"strategy,omitempty"`
-}
-
-type ProjectUpdateParams struct {
-	PlanID   string   `json:"planId,omitempty"`
 	Projects []string `json:"projects"`
 	Strategy string   `json:"strategy,omitempty"`
 }
