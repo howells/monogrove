@@ -67,7 +67,7 @@ struct UpdatePanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(state.isExecuting ? "Updating \(name)" : "Preparing the preview")
+        .accessibilityLabel(state.isExecuting ? "Progress" : "Preparing the preview")
         .accessibilityValue(state.progress.map { "\($0.done) of \($0.total)" } ?? "")
     }
 

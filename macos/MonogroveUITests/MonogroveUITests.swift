@@ -131,10 +131,10 @@ final class MonogroveUITests: XCTestCase {
         XCTAssertTrue(project.waitForValue("not selected", timeout: 3))
         XCTAssertEqual(element("Version 7.0.2, Minor update, 3 projects").value as? String, "partly selected")
 
-        app.typeKey(.tab, modifierFlags: [])
-        table.click()
-        table.typeKey(.downArrow, modifierFlags: [])
+        table.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "next,")).firstMatch.click()
         XCTAssertTrue(app.staticTexts["New in 7.1.2"].waitForNonExistence(timeout: 3))
+        table.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["New in 7.1.2"].waitForExistence(timeout: 3))
     }
 
     func testUpdatingNeedsATickAndACountdown() {
@@ -195,7 +195,7 @@ final class MonogroveUITests: XCTestCase {
 
     func testProgressErrorsAndResultsCanBeReadAloud() {
         launchFixture("progress")
-        let progress = element("Updating typescript")
+        let progress = element("Progress")
         XCTAssertTrue(progress.waitForExistence(timeout: 10))
         XCTAssertEqual(progress.value as? String, "1 of 3")
 

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Monogrove
 
@@ -148,6 +149,38 @@ final class PackagesTests: XCTestCase {
         XCTAssertEqual(coordinator.packages.selected, "form-data")
         coordinator.showPackages(.skipped)
         XCTAssertEqual(coordinator.packages.selected, "chokidar")
+    }
+
+    func testArrowKeysMovePastAGroupHeading() throws {
+        let coordinator = open("typescript")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_280, height: 820), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView(coordinator: coordinator).environment(MonogroveTheme()))
+        defer { window.contentView = nil }
+        func settle() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        settle()
+        let table = try XCTUnwrap(Self.table(in: try XCTUnwrap(window.contentView)))
+        func press(_ code: UInt16, _ key: Int) throws {
+            let characters = String(UnicodeScalar(UInt32(key))!)
+            table.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            )))
+            settle()
+        }
+
+        // typescript is the last package before a heading.
+        try press(125, NSDownArrowFunctionKey)
+        XCTAssertEqual(coordinator.packages.selected, "commander")
+        try press(126, NSUpArrowFunctionKey)
+        XCTAssertEqual(coordinator.packages.selected, "typescript")
+    }
+
+    private static func table(in view: NSView) -> NSTableView? {
+        view as? NSTableView ?? view.subviews.lazy.compactMap(table).first
     }
 
     func testWritingAPromptTakesTheTickedProjectsAndLeavesAWayBack() throws {
