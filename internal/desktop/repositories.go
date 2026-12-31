@@ -21,8 +21,10 @@ type Repository struct {
 	Mark  config.ProjectMark `json:"mark,omitempty"`
 	InGit bool               `json:"inGit"`
 	// LastCommit is in Unix seconds, and left out when Git couldn't say.
-	LastCommit int64    `json:"lastCommit,omitempty"`
-	Projects   []string `json:"projects"`
+	LastCommit int64 `json:"lastCommit,omitempty"`
+	// WeeklyCommits counts the commits in each of the last 52 weeks, oldest first.
+	WeeklyCommits []int    `json:"weeklyCommits,omitempty"`
+	Projects      []string `json:"projects"`
 	// Updates lists each package once, worst first.
 	Updates []RepositoryUpdate `json:"updates"`
 	// Skipped lists the updates left out because their version was skipped.
@@ -69,7 +71,7 @@ func newRepositories(result *groveapp.LoadResult, prefs *config.ReviewPreference
 	for _, checkout := range result.Checkouts {
 		repository := Repository{
 			Name: checkout.Name, Path: checkout.Path, Mark: prefs.ProjectMarks[checkout.Path],
-			InGit: checkout.InGit, LastCommit: checkout.LastCommit, Projects: checkout.Projects,
+			InGit: checkout.InGit, LastCommit: checkout.LastCommit, WeeklyCommits: checkout.WeeklyCommits, Projects: checkout.Projects,
 		}
 		updates, skipped := map[string]*RepositoryUpdate{}, map[string]*RepositoryUpdate{}
 		for _, name := range checkout.Projects {

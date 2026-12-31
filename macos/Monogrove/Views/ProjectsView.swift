@@ -47,25 +47,36 @@ struct ProjectScopePicker: View {
 private struct ProjectColumns {
     let hasStars: Bool
     let security: CGFloat
+    /// Counts by rating, when there is no room for the packages' names.
+    let countsSecurity: Bool
     let packages: [String]
-    /// Starred packages there was no room for.
-    let hidden: Int
-    /// With no starred package, the updates are split by size instead.
-    let splitsUpdates: Bool
-    let count: CGFloat
+    let updates: CGFloat
+    /// The longest updates bar. Nil when only the number fits.
+    let bar: CGFloat?
+    /// The key to the bar's colours needs a wide column.
+    let hasKey: Bool
+    /// How many weeks of commits fit.
+    let weeks: Int
+    let commits: CGFloat
     let lastCommit: CGFloat
 
     init(width: CGFloat, isCompact: Bool, hasStars: Bool, packages: [String]) {
         self.hasStars = hasStars
-        splitsUpdates = packages.isEmpty
-        security = isCompact || !packages.isEmpty ? 136 : 200
-        count = isCompact || !packages.isEmpty ? 64 : 90
-        lastCommit = isCompact ? 96 : 120
+        countsSecurity = isCompact
+        hasKey = !isCompact && packages.isEmpty
+        bar = isCompact ? nil : hasKey ? 132 : 64
+        updates = isCompact ? 64 : hasKey ? 206 : 124
+        weeks = isCompact ? 0 : hasKey ? 52 : 26
+        commits = CGFloat(weeks) * CommitChart.step
+        lastCommit = isCompact ? 96 : 100
+        let minimumSecurity: CGFloat = isCompact ? 136 : 170
         let fixed = 2 * MonogroveMetrics.Layout.edge + MonogroveMetrics.Projects.minimumNameWidth
-            + security + count + lastCommit
+            + minimumSecurity + updates + commits + lastCommit
         let room = max(0, Int((width - fixed) / MonogroveMetrics.Projects.packageWidth))
         self.packages = Array(packages.prefix(room))
-        hidden = packages.count - self.packages.count
+        // A wide window has room for more of the vulnerable packages' names.
+        let spare = max(0, width - fixed - CGFloat(self.packages.count) * MonogroveMetrics.Projects.packageWidth)
+        security = isCompact ? minimumSecurity : minimumSecurity + spare * 0.7
     }
 }
 
@@ -100,32 +111,26 @@ private struct ProjectTable: View {
 
     private func rows(_ overview: ProjectOverview, columns: ProjectColumns) -> some View {
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                 if overview.hiddenCritical > 0, overview.sections.first?.group != .critical {
                     hiddenNotice(overview.hiddenCritical)
                 }
                 ForEach(overview.sections) { section in
-                    heading(section)
-                        .padding(.top, section.id == overview.sections.first?.id ? 0 : MonogroveMetrics.Layout.edge)
-                    ForEach(section.rows) { row in
-                        ProjectRowView(
-                            row: row,
-                            overview: overview,
-                            columns: columns,
-                            isOpen: row.id == state.selectedPath,
-                            hasLine: row.id != section.rows.last?.id || showsNotice(after: section, overview),
-                            open: {
-                                if row.id == state.selectedPath { state.close() } else {
-                                    state.open(row.repository, starredPackages: snapshot.starredPackages)
-                                }
-                            },
-                            star: {
-                                Task { await coordinator.mark(row.repository, as: row.repository.mark == .starred ? nil : .starred) }
-                            }
+                    // Marks where the group starts, which its header doesn't while it is held at the top.
+                    Color.clear.frame(height: 0).id(section.group.title)
+                    Section {
+                        if state.isOpen(section.group) {
+                            rows(section, overview: overview, columns: columns)
+                        }
+                    } header: {
+                        GroupHeading(
+                            title: section.group.title, tone: section.group.tone, count: "\(section.rows.count)",
+                            isOpen: state.isSearching ? nil : state.isOpen(section.group),
+                            accessibilityLabel: "\(section.group.title), \(TextFormat.count(section.rows.count, "project"))",
+                            toggle: { state.toggle(section.group) }
                         )
-                    }
-                    if showsNotice(after: section, overview) {
-                        hiddenNotice(overview.hiddenCritical)
+                        .padding(.leading, MonogroveMetrics.Layout.edge)
+                        .modifier(GroupBar())
                     }
                 }
             }
@@ -135,25 +140,32 @@ private struct ProjectTable: View {
         .scrollPosition(id: Bindable(state).scrolledTo, anchor: .top)
     }
 
-    private func showsNotice(after section: ProjectOverview.Section, _ overview: ProjectOverview) -> Bool {
-        section.group == .critical && overview.hiddenCritical > 0
+    @ViewBuilder
+    private func rows(_ section: ProjectOverview.Section, overview: ProjectOverview, columns: ProjectColumns) -> some View {
+        ForEach(section.rows) { row in
+            ProjectRowView(
+                row: row,
+                overview: overview,
+                columns: columns,
+                isOpen: row.id == state.selectedPath,
+                hasLine: row.id != section.rows.last?.id || showsNotice(after: section, overview),
+                open: {
+                    if row.id == state.selectedPath { state.close() } else {
+                        state.open(row.repository, starredPackages: snapshot.starredPackages)
+                    }
+                },
+                star: {
+                    Task { await coordinator.mark(row.repository, as: row.repository.mark == .starred ? nil : .starred) }
+                }
+            )
+        }
+        if showsNotice(after: section, overview) {
+            hiddenNotice(overview.hiddenCritical)
+        }
     }
 
-    private func heading(_ section: ProjectOverview.Section) -> some View {
-        HStack(spacing: 8) {
-            Text(section.group.title)
-                .foregroundStyle(theme.ink)
-            Text("\(section.rows.count)")
-                .font(MonogroveTypography.version)
-                .foregroundStyle(theme.muted)
-            Spacer()
-        }
-        .font(MonogroveTypography.heading)
-        .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+    private func showsNotice(after section: ProjectOverview.Section, _ overview: ProjectOverview) -> Bool {
+        section.group == .critical && overview.hiddenCritical > 0
     }
 
     private func hiddenNotice(_ count: Int) -> some View {
@@ -174,8 +186,8 @@ private struct ProjectTable: View {
     }
 
     private func empty(scope: ProjectScope, overview: ProjectOverview) -> some View {
-        EmptyNotice(title: isSearching ? "No projects match “\(state.search)”" : scope == .starred ? "No starred projects" : "No projects found") {
-            if isSearching {
+        EmptyNotice(title: state.isSearching ? "No projects match “\(state.search)”" : scope == .starred ? "No starred projects" : "No projects found") {
+            if state.isSearching {
                 Button("Clear filter") { state.search = "" }
             } else if scope == .starred {
                 Button("Show all \(snapshot.repositories.count) projects") { state.chosenScope = .all }
@@ -184,8 +196,6 @@ private struct ProjectTable: View {
             }
         }
     }
-
-    private var isSearching: Bool { !state.search.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
 private struct ProjectTableHeader: View {
@@ -207,16 +217,22 @@ private struct ProjectTableHeader: View {
                 packageHeader(package)
                     .frame(width: MonogroveMetrics.Projects.packageWidth, alignment: .leading)
             }
-            if columns.splitsUpdates {
-                sortButton("Major", .major, isNumber: true)
-                    .frame(width: columns.count, alignment: .trailing)
-                sortButton("Minor", .minor, isNumber: true)
-                    .frame(width: columns.count, alignment: .trailing)
-                sortButton("Patch", .patch, isNumber: true)
-                    .frame(width: columns.count, alignment: .trailing)
-            } else {
-                sortButton("Updates", .updates, isNumber: true)
-                    .frame(width: columns.count, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 0) {
+                sortButton("Updates", .updates)
+                    .frame(height: 17)
+                if columns.hasKey {
+                    HStack(spacing: 10) {
+                        key("Major", .major, UpdatesBar.major)
+                        key("Minor", .minor, UpdatesBar.minor)
+                        key("Patch", .patch, UpdatesBar.patch)
+                    }
+                    .frame(height: 18)
+                }
+            }
+            .frame(width: columns.updates, alignment: columns.bar == nil ? .trailing : .leading)
+            if columns.weeks > 0 {
+                sortButton("Commits", .commits)
+                    .frame(width: columns.commits, alignment: .leading)
             }
             sortButton("Last commit", .lastCommit, isNumber: true)
                 .frame(width: columns.lastCommit, alignment: .trailing)
@@ -238,6 +254,28 @@ private struct ProjectTableHeader: View {
             .foregroundStyle(theme.ink)
             .lineLimit(1)
             .frame(minHeight: MonogroveMetrics.Control.minimumHitRegion)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Sort by \(title)")
+        .accessibilityLabel("Sort by \(title)")
+        .accessibilityValue(isSorted ? (state.descending ? "Descending" : "Ascending") : "")
+    }
+
+    /// Says what a colour in the updates bars means, and sorts by it.
+    private func key(_ title: String, _ sort: ProjectSort, _ strength: Double) -> some View {
+        let isSorted = state.sort == sort
+        return Button { state.sort(by: sort) } label: {
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: UpdatesBar.radius)
+                    .fill(theme.accent.opacity(strength))
+                    .frame(width: UpdatesBar.height, height: UpdatesBar.height)
+                Text(title)
+                    .font(MonogroveTypography.compactVersion)
+                    .foregroundStyle(isSorted ? theme.ink : theme.muted)
+                if isSorted { arrow }
+            }
+            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -316,12 +354,12 @@ private struct ProjectRowView: View {
                                 .padding(.leading, MonogroveMetrics.Projects.packageInset)
                         }
                     }
-                    if columns.splitsUpdates {
-                        count(row.counts[.major] ?? 0)
-                        count(row.counts[.minor] ?? 0)
-                        count(row.counts[.patch] ?? 0)
-                    } else {
-                        count(row.repository.updates.count)
+                    updates
+                    if columns.weeks > 0 {
+                        CommitChart(weeks: (row.repository.weeklyCommits ?? []).suffix(columns.weeks))
+                            .frame(width: columns.commits, height: MonogroveMetrics.Projects.chartHeight)
+                            .contentShape(Rectangle())
+                            .help(row.commits.map { "\(TextFormat.count($0, "commit")) in the last year" } ?? "")
                     }
                     Text(lastCommit)
                         .foregroundStyle(theme.muted)
@@ -365,12 +403,26 @@ private struct ProjectRowView: View {
 
     @ViewBuilder
     private var security: some View {
-        if let level = row.worstVulnerability, let text = row.security {
+        if let level = row.worstVulnerability, let counts = row.security {
             HStack(spacing: 6) {
                 SeverityGlyph(level: .alert, tone: level.tone)
-                Text(text)
-                    .foregroundStyle(theme.ink)
+                if columns.countsSecurity {
+                    Text(counts)
+                        .foregroundStyle(theme.ink)
+                } else {
+                    let names = row.vulnerable(fitting: Int((columns.security - 60) / 6.5))
+                    let more = row.vulnerable.count - names.count
+                    Text(names.joined(separator: ", "))
+                        .foregroundStyle(theme.ink)
+                    if more > 0 {
+                        Text("+\(more)")
+                            .foregroundStyle(theme.muted)
+                            .layoutPriority(1)
+                    }
+                }
             }
+            .padding(.trailing, 12)
+            .help("\(counts)\n\(row.vulnerable.joined(separator: ", "))")
         } else if let gaps = row.repository.securityGaps {
             Text("Not fully checked")
                 .foregroundStyle(theme.muted)
@@ -393,10 +445,22 @@ private struct ProjectRowView: View {
         }
     }
 
-    private func count(_ value: Int) -> some View {
-        Text("\(value)")
-            .foregroundStyle(theme.muted)
-            .frame(width: columns.count, alignment: .trailing)
+    @ViewBuilder
+    private var updates: some View {
+        let total = row.repository.updates.count
+        let number = Text("\(total)").foregroundStyle(total == 0 ? theme.muted : theme.ink)
+        if let bar = columns.bar {
+            HStack(spacing: 10) {
+                number.frame(width: MonogroveMetrics.Projects.updatesNumberWidth, alignment: .trailing)
+                UpdatesBar(row: row, most: overview.mostUpdates, longest: bar)
+                Spacer(minLength: 0)
+            }
+            .frame(width: columns.updates)
+            .contentShape(Rectangle())
+            .help(row.updatesBySize)
+        } else {
+            number.frame(width: columns.updates, alignment: .trailing)
+        }
     }
 
     private var lastCommit: String {
@@ -409,8 +473,78 @@ private struct ProjectRowView: View {
             row.repository.name,
             row.security ?? (row.repository.securityGaps == nil ? "No security problems" : "Not fully checked for security problems"),
             TextFormat.count(row.repository.updates.count, "update"),
+            row.commits.map { "\(TextFormat.count($0, "commit")) in the last year" },
             "Last commit \(lastCommit)"
-        ].joined(separator: ", ")
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// How far behind a project is, split into security problems and the sizes of the
+/// other updates.
+private struct UpdatesBar: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    static let height: CGFloat = 8
+    static let radius: CGFloat = 2
+    /// How strong the accent is for each size.
+    static let major = 1.0, minor = 0.5, patch = 0.22
+
+    let row: ProjectRow
+    /// The most updates any project has.
+    let most: Int
+    let longest: CGFloat
+
+    var body: some View {
+        let total = row.repository.updates.count
+        // One project can have ten times the usual number, so the length grows with
+        // the square root. Otherwise its bar would leave the rest as slivers.
+        let length = longest * (CGFloat(total) / CGFloat(max(most, 1))).squareRoot()
+        let parts = parts
+        Canvas { context, size in
+            context.clip(to: Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: Self.radius))
+            var x: CGFloat = 0
+            for (index, part) in parts.enumerated() {
+                let width = size.width * CGFloat(part.count) / CGFloat(total)
+                let gap: CGFloat = index == parts.count - 1 ? 0 : 1
+                context.fill(Path(CGRect(x: x, y: 0, width: max(1, width - gap), height: size.height)), with: .color(part.color))
+                x += width
+            }
+        }
+        .frame(width: length, height: Self.height)
+        .accessibilityHidden(true)
+    }
+
+    private var parts: [(count: Int, color: Color)] {
+        let security = row.counts.filter { $0.key.isVulnerability }.values.reduce(0, +)
+        return [
+            (security, theme.severityGraphic(row.worstVulnerability?.tone ?? .unknown)),
+            (row.counts[.major] ?? 0, theme.accent.opacity(Self.major)),
+            (row.counts[.minor] ?? 0, theme.accent.opacity(Self.minor)),
+            (row.counts[.patch] ?? 0, theme.accent.opacity(Self.patch)),
+            (row.counts[.unknown] ?? 0, theme.line)
+        ].filter { $0.0 > 0 }
+    }
+}
+
+/// Commits each week. The busiest week fills the height, unless even that was quiet.
+private struct CommitChart: View {
+    @Environment(MonogroveTheme.self) private var theme
+
+    static let step: CGFloat = 3
+    private static let quiet = 10
+
+    let weeks: ArraySlice<Int>
+
+    var body: some View {
+        Canvas { context, size in
+            let most = CGFloat(max(weeks.max() ?? 0, Self.quiet))
+            for (index, count) in weeks.enumerated() {
+                let height = count == 0 ? 1 : max(2, size.height * CGFloat(count) / most)
+                let bar = CGRect(x: CGFloat(index) * Self.step, y: size.height - height, width: Self.step - 1, height: height)
+                context.fill(Path(bar), with: .color(count == 0 ? theme.lineStrong : theme.mutedSoft))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

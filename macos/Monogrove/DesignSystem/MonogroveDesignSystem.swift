@@ -80,6 +80,8 @@ enum MonogroveMetrics {
         /// Where a version starts under its package's star.
         static let packageInset: CGFloat = 20
         static let versionWidth: CGFloat = 50
+        static let updatesNumberWidth: CGFloat = 24
+        static let chartHeight: CGFloat = 18
     }
 
     enum Prompt {

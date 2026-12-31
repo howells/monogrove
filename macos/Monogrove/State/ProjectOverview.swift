@@ -59,7 +59,7 @@ enum ProjectScope: Hashable {
 }
 
 enum ProjectSort: Hashable {
-    case security, updates, major, minor, patch, lastCommit
+    case security, updates, major, minor, patch, commits, lastCommit
     case package(String)
 }
 
@@ -75,6 +75,15 @@ enum ProjectGroup: Int, CaseIterable {
         case .unchecked: "Not fully checked"
         case .upToDate: "Up to date"
         case .ignored: "Ignored"
+        }
+    }
+
+    /// The colour of its alert square, for a security problem.
+    var tone: Severity? {
+        switch self {
+        case .critical: UpdateLevel.critical.tone
+        case .high: UpdateLevel.high.tone
+        default: nil
         }
     }
 }
@@ -113,6 +122,32 @@ struct ProjectRow: Identifiable, Equatable {
         return rated.prefix(2).map { "\(counts[$0] ?? 0) \($0.title.lowercased())" }.joined(separator: ", ")
     }
 
+    /// The vulnerable packages, worst first.
+    var vulnerable: [String] {
+        repository.updates.filter(\.level.isVulnerability).map(\.package)
+    }
+
+    /// As many of those as fit in a line of so many characters, and always one.
+    func vulnerable(fitting characters: Int) -> ArraySlice<String> {
+        let names = vulnerable
+        var used = 0
+        let fitting = names.prefix { name in
+            used += name.count + 2
+            return used <= characters
+        }
+        return names.prefix(max(1, fitting.count))
+    }
+
+    /// Commits in the last year. Nil when Git couldn't say.
+    var commits: Int? { repository.weeklyCommits?.reduce(0, +) }
+
+    /// Such as "3 security, 5 major, 22 minor".
+    var updatesBySize: String {
+        let security = counts.filter { $0.key.isVulnerability }.values.reduce(0, +)
+        let sizes = [UpdateLevel.major, .minor, .patch, .unknown].map { (counts[$0] ?? 0, $0.title.lowercased()) }
+        return ([(security, "security")] + sizes).filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+    }
+
     var worstVulnerability: UpdateLevel? {
         counts.keys.filter(\.isVulnerability).max()
     }
@@ -135,6 +170,8 @@ struct ProjectOverview {
     }
 
     let sections: [Section]
+    /// The most updates any project in scope has.
+    let mostUpdates: Int
     /// Projects with critical problems that a starred list leaves out.
     let hiddenCritical: Int
     /// How many projects in scope are behind on each starred package.
@@ -147,6 +184,7 @@ struct ProjectOverview {
         let starred = Set(snapshot.starredPackages)
         let rows = snapshot.repositories.map { ProjectRow($0, starredPackages: starred) }
         let inScope = scope == .all ? rows : rows.filter { $0.repository.mark == .starred }
+        mostUpdates = inScope.map(\.repository.updates.count).max() ?? 0
         hiddenCritical = scope == .all ? 0 : rows.count { $0.group == .critical && $0.repository.mark != .starred }
 
         var versions: [String: [String: String]] = [:]
@@ -205,6 +243,7 @@ struct ProjectOverview {
         case .major: [row.counts[.major] ?? 0]
         case .minor: [row.counts[.minor] ?? 0]
         case .patch: [row.counts[.patch] ?? 0]
+        case .commits: [row.commits ?? -1]
         case .lastCommit: [row.repository.lastCommit ?? 0]
         case .package(let name): [row.repository.updates.first { $0.package == name }?.level.rawValue ?? -1]
         }

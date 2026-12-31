@@ -13,6 +13,8 @@ final class ProjectsState {
     private(set) var selectedPath: String?
     /// The packages ticked in the open project.
     var ticked: Set<String> = []
+    /// The groups closed in the list.
+    private(set) var collapsed: Set<ProjectGroup> = []
     /// The row at the top of the list, so the tab keeps its place.
     var scrolledTo: String?
 
@@ -28,6 +30,17 @@ final class ProjectsState {
     func open(_ repository: Repository, starredPackages: [String]) {
         selectedPath = repository.path
         ticked = RepositoryGroups(repository, starredPackages: starredPackages).suggested
+    }
+
+    var isSearching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// A search looks inside every group.
+    func isOpen(_ group: ProjectGroup) -> Bool { isSearching || !collapsed.contains(group) }
+
+    func toggle(_ group: ProjectGroup) {
+        collapsed.formSymmetricDifference([group])
+        // Otherwise closing a long group leaves the list somewhere further down.
+        scrolledTo = group.title
     }
 
     func close() {

@@ -50,7 +50,7 @@ func TestCheckedInResponseContractCorpus(t *testing.T) {
 			DependencyCount: 1, OutdatedCount: 1,
 		}},
 		Repositories: []desktop.Repository{{
-			Name: "alpha", Path: "/Users/example/Sites/alpha", Mark: "starred", InGit: true, LastCommit: 1785412800,
+			Name: "alpha", Path: "/Users/example/Sites/alpha", Mark: "starred", InGit: true, LastCommit: 1785412800, WeeklyCommits: []int{0, 4, 2},
 			Projects: []string{"alpha"},
 			Updates: []desktop.RepositoryUpdate{{
 				Package: "minimist", Severity: "CRITICAL", Versions: []desktop.VersionChange{{From: "1.2.5", To: "1.2.6"}},

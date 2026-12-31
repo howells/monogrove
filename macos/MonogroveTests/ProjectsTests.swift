@@ -65,6 +65,43 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(RepositoryGroups(repository, starredPackages: []).suggested, [])
     }
 
+    func testARowNamesTheVulnerablePackagesThatFit() throws {
+        let update = { (name: String, severity: String) in
+            RepositoryUpdate(package: name, severity: severity, versions: [.init(from: "1.0.0", to: "2.0.0")], projects: ["a"])
+        }
+        let updates = [update("minimist", "CRITICAL"), update("form-data", "HIGH"), update("next", "major"), update("a", "minor"), update("b", "minor")]
+        let row = ProjectRow(
+            Repository(name: "a", path: "/a", inGit: true, weeklyCommits: [0, 4, 2], projects: ["a"], updates: updates), starredPackages: []
+        )
+        XCTAssertEqual(row.vulnerable, ["minimist", "form-data"])
+        XCTAssertEqual(row.vulnerable(fitting: 21), ["minimist", "form-data"])
+        XCTAssertEqual(row.vulnerable(fitting: 20), ["minimist"])
+        XCTAssertEqual(row.vulnerable(fitting: 3), ["minimist"], "one is always named")
+        XCTAssertEqual(row.updatesBySize, "2 security, 1 major, 2 minor")
+        XCTAssertEqual(row.commits, 6)
+        XCTAssertNil(ProjectRow(Repository(name: "a", path: "/a", inGit: false, projects: ["a"], updates: []), starredPackages: []).commits)
+    }
+
+    func testProjectsSortByTheirCommits() {
+        for section in overview(.all, sort: .commits).sections {
+            let commits = section.rows.map { $0.commits ?? -1 }
+            XCTAssertEqual(commits, commits.sorted(by: >))
+        }
+        XCTAssertEqual(overview(.all).mostUpdates, 41)
+    }
+
+    func testASearchLooksInsideClosedGroups() {
+        let state = ProjectsState()
+        state.toggle(.critical)
+        XCTAssertFalse(state.isOpen(.critical))
+        XCTAssertTrue(state.isOpen(.high))
+        state.search = "bakery"
+        XCTAssertTrue(state.isOpen(.critical))
+        state.search = " "
+        state.toggle(.critical)
+        XCTAssertTrue(state.isOpen(.critical))
+    }
+
     func testTheFirstStarKeepsTheListAndIsTakenBackIfItCannotBeSaved() async throws {
         let coordinator = AppCoordinator(client: nil)
         coordinator.workspace.snapshot = PreviewFixtures.workspace(starred: false)

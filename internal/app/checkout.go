@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/howells/monogrove/internal/scanner"
 )
@@ -23,12 +24,16 @@ type Checkout struct {
 	Projects []string
 	// LastCommit is in Unix seconds, or 0 if Git couldn't say.
 	LastCommit int64
+	// WeeklyCommits counts the commits in each of the last 52 weeks, oldest first.
+	// It is nil if Git couldn't say.
+	WeeklyCommits []int
 }
 
-// LoadCheckouts groups the projects by checkout and asks Git for each one's last
-// commit. It is separate from Load because only the overview shows them.
+// LoadCheckouts groups the projects by checkout and asks Git for each one's recent
+// commits. It is separate from Load because only the overview shows them.
 func LoadCheckouts(ctx context.Context, result *LoadResult) {
 	result.Checkouts = Checkouts(result.Scan.RootDir, result.Scan.Projects)
+	now := time.Now()
 	limit := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i := range result.Checkouts {
@@ -41,7 +46,7 @@ func LoadCheckouts(ctx context.Context, result *LoadResult) {
 			defer wg.Done()
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			checkout.LastCommit = lastCommit(ctx, checkout.Path)
+			checkout.LastCommit, checkout.WeeklyCommits = recentCommits(ctx, checkout.Path, now)
 		}()
 	}
 	wg.Wait()
@@ -87,16 +92,49 @@ func checkoutPath(rootDir, folder string) (string, bool) {
 	return folder, false
 }
 
-// lastCommit turns signatures off because checking one runs a program that the
-// checkout's own settings choose.
-func lastCommit(ctx context.Context, path string) int64 {
-	out, err := exec.CommandContext(ctx, "git", "-C", path, "-c", "log.showSignature=false", "log", "-1", "--format=%ct").Output()
+const (
+	week        = 7 * 24 * time.Hour
+	weeksOfWork = 52
+)
+
+// recentCommits finds the last commit, and how many there were in each week of the
+// year before now.
+func recentCommits(ctx context.Context, path string, now time.Time) (int64, []int) {
+	dates, err := commitDates(ctx, path, "--since="+now.Add(-weeksOfWork*week).Format(time.RFC3339))
 	if err != nil {
-		return 0 // no commits yet, or a checkout Git won't read
+		return 0, nil // no commits yet, or a checkout Git won't read
 	}
-	seconds, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	weeks := make([]int, weeksOfWork)
+	for _, date := range dates {
+		// A clock that was wrong can put a commit in the future.
+		ago := max(0, int(now.Sub(time.Unix(date, 0))/week))
+		if ago < weeksOfWork {
+			weeks[weeksOfWork-1-ago]++
+		}
+	}
+	if len(dates) == 0 {
+		if dates, err = commitDates(ctx, path, "-1"); err != nil || len(dates) == 0 {
+			return 0, nil
+		}
+	}
+	return dates[0], weeks
+}
+
+// commitDates lists commit dates in Unix seconds, newest first. It turns
+// signatures off because checking one runs a program that the checkout's own
+// settings choose.
+func commitDates(ctx context.Context, path, which string) ([]int64, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", path, "-c", "log.showSignature=false", "log", which, "--format=%ct").Output()
 	if err != nil {
-		return 0
+		return nil, err
 	}
-	return seconds
+	var dates []int64
+	for _, line := range strings.Fields(string(out)) {
+		date, err := strconv.ParseInt(line, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		dates = append(dates, date)
+	}
+	return dates, nil
 }

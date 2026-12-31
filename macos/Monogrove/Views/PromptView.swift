@@ -165,10 +165,7 @@ private struct TickAllButton: View {
 /// The bar above a group: a checkbox for all of it, in line with the ones below,
 /// and its title, which opens and closes it.
 private struct TickGroupHeader: View {
-    @Environment(MonogroveTheme.self) private var theme
-
     let title: String
-    /// The colour of its alert square, for a security problem.
     let tone: Severity?
     let total: Int
     let ticked: Int
@@ -182,46 +179,14 @@ private struct TickGroupHeader: View {
             TickAllButton(
                 ticked: ticked, total: total, label: "All in \(title)", help: ticked == total ? "Clear this group" : "Tick this group", action: tick
             )
-            Group {
-                if let isOpen {
-                    Button(action: toggleOpen) { name }
-                        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                } else {
-                    name.accessibilityElement(children: .ignore)
-                }
-            }
-            .accessibilityLabel("\(title), \(ticked) of \(TextFormat.count(total, "package")) ticked")
-            .accessibilityAddTraits(.isHeader)
+            .buttonStyle(.plain)
+            GroupHeading(
+                title: title, tone: tone, count: ticked > 0 && ticked < total ? "\(ticked) of \(total)" : "\(total)", isOpen: isOpen,
+                accessibilityLabel: "\(title), \(ticked) of \(TextFormat.count(total, "package")) ticked", toggle: toggleOpen
+            )
         }
-        .buttonStyle(.plain)
-        .frame(height: MonogroveMetrics.Sidebar.headingHeight)
-        .background(theme.hover)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.lineStrong).frame(height: 1) }
-        // Drawn above the bar, so it is out of sight when the bar is at the top.
-        .overlay(alignment: .top) { Rectangle().fill(theme.lineStrong).frame(height: 1).offset(y: -1) }
+        .modifier(GroupBar())
         .padding(.horizontal, -MonogroveMetrics.Layout.edge)
-    }
-
-    private var name: some View {
-        HStack(spacing: MonogroveMetrics.Layout.iconGap) {
-            if let tone { SeverityGlyph(level: .alert, tone: tone) }
-            Text(title)
-                .font(MonogroveTypography.heading)
-                .foregroundStyle(theme.ink)
-            Text(ticked > 0 && ticked < total ? "\(ticked) of \(total)" : "\(total)")
-                .font(MonogroveTypography.compactVersion)
-                .foregroundStyle(theme.muted)
-            Spacer(minLength: 0)
-            if let isOpen {
-                MonogroveIcon(name: "LucideChevronDown", size: 14)
-                    .foregroundStyle(theme.muted)
-                    .rotationEffect(.degrees(isOpen ? 0 : -90))
-                    .padding(.trailing, -MonogroveMetrics.Layout.chevronInset)
-            }
-        }
-        .padding(.trailing, MonogroveMetrics.Layout.edge)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
     }
 }
 

@@ -37,7 +37,7 @@ func TestARepositoryListsEachPackageOnceAtItsWorst(t *testing.T) {
 			{Package: "left", Version: "1.0.0", Instances: []scanner.ResolvedNode{{Project: "market", Path: []string{"left@1.0.0"}}}},
 		},
 		Coverage:  []scanner.GraphCoverage{{Project: "market", Status: "checked"}, {Project: "market/web", Status: "partial", Reason: "Old lockfile"}},
-		Checkouts: []groveapp.Checkout{{Name: "market", Path: "/work/market", InGit: true, LastCommit: 7, Projects: []string{"market", "market/web"}}},
+		Checkouts: []groveapp.Checkout{{Name: "market", Path: "/work/market", InGit: true, LastCommit: 7, WeeklyCommits: []int{0, 3}, Projects: []string{"market", "market/web"}}},
 	}
 	prefs := &config.ReviewPreferences{
 		ProjectMarks:     map[string]config.ProjectMark{"/work/market": config.ProjectStarred},
@@ -45,7 +45,7 @@ func TestARepositoryListsEachPackageOnceAtItsWorst(t *testing.T) {
 	}
 	got := newRepositories(result, prefs)
 	want := []Repository{{
-		Name: "market", Path: "/work/market", Mark: "starred", InGit: true, LastCommit: 7, Projects: []string{"market", "market/web"},
+		Name: "market", Path: "/work/market", Mark: "starred", InGit: true, LastCommit: 7, WeeklyCommits: []int{0, 3}, Projects: []string{"market", "market/web"},
 		Updates: []RepositoryUpdate{
 			{Package: "minimist", Severity: "CRITICAL", Versions: []VersionChange{{"1.2.5", "1.2.6"}}, Projects: []string{"market"}, Summary: "Prototype pollution"},
 			{Package: "form-data", Severity: "HIGH", Versions: []VersionChange{{"4.0.3", "4.0.4"}}, Projects: []string{"market/web"}, Summary: "Predictable boundaries", InstalledBy: "axios"},

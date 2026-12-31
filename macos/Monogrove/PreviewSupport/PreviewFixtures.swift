@@ -179,6 +179,17 @@ enum PreviewFixtures {
 
     private static let skippedVersions = ["chokidar": ("4.0.3", "5.0.0"), "uuid": ("11.1.0", "13.0.0")]
 
+    /// Bursts of work that stop at the project's last commit.
+    private static func weeklyCommits(_ seed: Seed, at index: Int) -> [Int] {
+        let last = 51 - seed.daysAgo / 7
+        return (0..<52).map { week in
+            guard week <= last else { return 0 }
+            let wave = sin(Double(week + index * 9) / (3.5 + Double(index % 4))) + sin(Double(week * (index % 3 + 2)) / 2.3) * 0.6
+            let commits = Int((wave * Double(6 + index * 7 % 17)).rounded())
+            return week == last ? max(2, commits) : max(0, commits)
+        }
+    }
+
     private static func repository(_ seed: Seed, at index: Int, mark: ProjectMark?) -> Repository {
         let projects = [seed.name] + seed.workspaces.map { "\(seed.name)/\($0)" }
         func update(_ name: String, _ severity: String, _ from: String, _ to: String) -> RepositoryUpdate {
@@ -204,6 +215,7 @@ enum PreviewFixtures {
         return Repository(
             name: seed.name, path: "\(root)/\(seed.name)", mark: mark, inGit: true,
             lastCommit: Int(Date.now.addingTimeInterval(TimeInterval(-86_400 * seed.daysAgo)).timeIntervalSince1970),
+            weeklyCommits: weeklyCommits(seed, at: index),
             projects: projects,
             updates: vulnerable + starred + some(seed.major, "major", of: majors) + some(seed.minor, "minor", of: minors) + some(seed.patch, "patch", of: patches),
             skipped: index < 3 && mark == .starred ? skippedVersions.sorted { $0.key < $1.key }.map { update($0.key, "major", $0.value.0, $0.value.1) } : nil

@@ -58,6 +58,8 @@ struct Repository: Codable, Equatable, Sendable, Identifiable {
     let inGit: Bool
     /// In Unix seconds. Nil when Git couldn't say.
     var lastCommit: Int? = nil
+    /// Commits in each of the last 52 weeks, oldest first.
+    var weeklyCommits: [Int]? = nil
     let projects: [String]
     /// Each package once, worst first.
     let updates: [RepositoryUpdate]
