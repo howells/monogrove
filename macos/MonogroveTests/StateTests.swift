@@ -248,6 +248,15 @@ final class StateTests: XCTestCase {
     }
 
     @MainActor
+    func testEachTabHasItsNumberAsAShortcut() throws {
+        let menus = try XCTUnwrap(NSApp.mainMenu).items.compactMap(\.submenu)
+        let shortcuts = menus.flatMap(\.items).filter { $0.keyEquivalentModifierMask == .command }
+        for (index, pane) in WorkspacePane.allCases.enumerated() {
+            XCTAssertEqual(shortcuts.filter { $0.keyEquivalent == "\(index + 1)" }.map(\.title), [pane.title])
+        }
+    }
+
+    @MainActor
     func testWindowFrameIsSavedUnderAFixedName() async throws {
         var window: NSWindow?
         for _ in 0..<50 where window == nil {

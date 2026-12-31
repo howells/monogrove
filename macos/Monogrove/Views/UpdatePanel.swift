@@ -55,9 +55,11 @@ struct UpdatePanel: View {
                 ProgressView(value: value)
                     .tint(theme.accent)
                     .frame(maxWidth: 240)
+                    .accessibilityLabel("Progress")
             } else {
                 ProgressView()
                     .controlSize(.small)
+                    .accessibilityLabel("Progress")
             }
             if let detail {
                 Text(detail)
@@ -66,9 +68,6 @@ struct UpdatePanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(state.isExecuting ? "Progress" : "Preparing the preview")
-        .accessibilityValue(state.progress.map { "\($0.done) of \($0.total)" } ?? "")
     }
 
     // MARK: Preview

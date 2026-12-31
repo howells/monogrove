@@ -63,7 +63,7 @@ final class MonogroveUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["Rescan"].exists)
     }
 
-    func testTabsAndTheirShortcutsSwitchTheView() {
+    func testTabsAndAShortcutSwitchTheView() {
         launchFixture("projects")
 
         let packages = app.buttons["Packages"]
@@ -72,10 +72,13 @@ final class MonogroveUITests: XCTestCase {
         packages.click()
         XCTAssertTrue(app.tables["Packages"].waitForExistence(timeout: 3))
         XCTAssertTrue(packages.isSelected)
+        app.buttons["Projects"].click()
+        XCTAssertTrue(app.textFields["Filter projects"].waitForExistence(timeout: 3))
+        // Last, because a shortcut makes macOS read the Recent Items menu. When one of
+        // those is on another drive, its permission prompt takes the keys that follow.
+        // StateTests covers the other tabs' shortcuts.
         app.typeKey("3", modifierFlags: .command)
         XCTAssertTrue(app.buttons["Copy prompt"].waitForExistence(timeout: 3))
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(app.textFields["Filter projects"].waitForExistence(timeout: 3))
     }
 
     @MainActor
@@ -193,11 +196,14 @@ final class MonogroveUITests: XCTestCase {
         )
     }
 
-    func testProgressErrorsAndResultsCanBeReadAloud() {
+    func testProgressErrorsAndResultsCanBeReadAloud() throws {
         launchFixture("progress")
-        let progress = element("Progress")
+        let progress = app.progressIndicators["Progress"]
         XCTAssertTrue(progress.waitForExistence(timeout: 10))
-        XCTAssertEqual(progress.value as? String, "1 of 3")
+        let done = try XCTUnwrap(progress.value.flatMap { Double(String(describing: $0)) })
+        XCTAssertEqual(done, 1.0 / 3, accuracy: 0.01)
+        // Text shown on screen reads as a value, not a label.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "value == %@", "1 of 3 done")).firstMatch.exists)
 
         launchFixture("error")
         XCTAssertTrue(app.staticTexts["Can’t update typescript"].waitForExistence(timeout: 10))
