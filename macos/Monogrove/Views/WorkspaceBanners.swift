@@ -52,7 +52,7 @@ struct FailedChecksBanner: View {
     var body: some View {
         let details = (snapshot.registryErrorDetails ?? []) + (snapshot.advisoryErrorDetails ?? [])
         VStack(spacing: 0) {
-            Banner(text: "\(TextFormat.count(snapshot.registryErrors + snapshot.advisoryErrors, "package check")) failed. Rescan to try again.") {
+            Banner(text: "\(TextFormat.count(snapshot.registryErrors + snapshot.advisoryErrors, "package check")) failed") {
                 if !details.isEmpty {
                     Button(isOpen ? "Hide details" : "Show details") { isOpen.toggle() }
                         .buttonStyle(.plain)

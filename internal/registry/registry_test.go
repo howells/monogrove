@@ -105,6 +105,33 @@ func TestFetchLatestUsesScopedRegistryAndTokenFromNPMRC(t *testing.T) {
 	}
 }
 
+func TestRefusedLookupSaysWhetherASignInWasSent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "http://")
+	name := registryHost(server.URL)
+
+	for npmrc, want := range map[string]string{
+		"":                                       "sign in to " + name + " to check @acme/palette (403)",
+		"//" + host + "/:_authToken=old-token\n": name + " refused your saved sign-in for @acme/palette (403)",
+	} {
+		home, root := t.TempDir(), t.TempDir()
+		t.Setenv("HOME", home)
+		if err := os.WriteFile(filepath.Join(home, ".npmrc"), []byte(npmrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".npmrc"), []byte("@acme:registry="+server.URL+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := New(WithNPMConfigFromRoot(root), WithoutCache()).FetchLatest(context.Background(), "@acme/palette")
+		if err == nil || err.Error() != want {
+			t.Errorf("error = %v, want %q", err, want)
+		}
+	}
+}
+
 func TestWorkspaceNPMRCMayNotExpandOrSupplyCredentials(t *testing.T) {
 	var gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

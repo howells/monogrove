@@ -275,12 +275,15 @@ func (c *Client) fetch(ctx context.Context, packageName string) (*PackageInfo, e
 
 	if resp.StatusCode == 404 {
 		if req.Header.Get("Authorization") == "" && strings.HasPrefix(packageName, "@") {
-			return nil, fmt.Errorf("package %s not found on %s (404); private scoped packages may need npm auth", packageName, registryHost(registryURL))
+			return nil, fmt.Errorf("package %s not found on %s (404). If it is private, sign in there first", packageName, registryHost(registryURL))
 		}
 		return nil, fmt.Errorf("package %s not found on %s (404)", packageName, registryHost(registryURL))
 	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return nil, fmt.Errorf("authentication required for %s on %s (%d)", packageName, registryHost(registryURL), resp.StatusCode)
+		if req.Header.Get("Authorization") == "" && req.URL.User == nil {
+			return nil, fmt.Errorf("sign in to %s to check %s (%d)", registryHost(registryURL), packageName, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("%s refused your saved sign-in for %s (%d)", registryHost(registryURL), packageName, resp.StatusCode)
 	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("%s returned status %d for %s", registryHost(registryURL), resp.StatusCode, packageName)
