@@ -18,7 +18,6 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(names(overview, .critical), ["bakery-orders", "market-stalls", "bike-hire", "garden-diary"])
         XCTAssertEqual(names(overview, .high), ["tide-times", "choir-rota", "recipe-box"])
         XCTAssertEqual(names(overview, .otherUpdates), ["ski-school", "book-club"])
-        XCTAssertEqual(overview.starredCount, 12)
         XCTAssertEqual(overview.hiddenCritical, 13)
         XCTAssertEqual(self.overview(.all).hiddenCritical, 0)
     }

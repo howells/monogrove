@@ -135,7 +135,6 @@ struct ProjectOverview {
     }
 
     let sections: [Section]
-    let starredCount: Int
     /// Projects with critical problems that a starred list leaves out.
     let hiddenCritical: Int
     /// How many projects in scope are behind on each starred package.
@@ -147,7 +146,6 @@ struct ProjectOverview {
     init(snapshot: Snapshot, scope: ProjectScope, query: String = "", sort: ProjectSort = .lastCommit, descending: Bool = true) {
         let starred = Set(snapshot.starredPackages)
         let rows = snapshot.repositories.map { ProjectRow($0, starredPackages: starred) }
-        starredCount = rows.count { $0.repository.mark == .starred }
         let inScope = scope == .all ? rows : rows.filter { $0.repository.mark == .starred }
         hiddenCritical = scope == .all ? 0 : rows.count { $0.group == .critical && $0.repository.mark != .starred }
 

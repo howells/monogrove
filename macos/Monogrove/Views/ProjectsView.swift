@@ -88,9 +88,6 @@ private struct ProjectTable: View {
             VStack(spacing: 0) {
                 ProjectTableHeader(coordinator: coordinator, overview: overview, columns: columns)
                 Divider()
-                if overview.starredCount == 0, scope == .all {
-                    starHint
-                }
                 if overview.sections.isEmpty {
                     empty(scope: scope, overview: overview)
                 } else {
@@ -174,20 +171,6 @@ private struct ProjectTable: View {
         .lineLimit(1)
         .padding(.horizontal, MonogroveMetrics.Layout.edge)
         .frame(height: MonogroveMetrics.Projects.rowHeight)
-    }
-
-    private var starHint: some View {
-        HStack(spacing: 10) {
-            StarIcon(isOn: true)
-            Text("Star the projects you look after to see them on their own.")
-                .font(MonogroveTypography.body)
-                .foregroundStyle(theme.ink)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, MonogroveMetrics.Layout.edge)
-        .frame(height: MonogroveMetrics.Layout.noticeHeight)
-        .background(theme.accentSoft)
-        .accessibilityElement(children: .combine)
     }
 
     private func empty(scope: ProjectScope, overview: ProjectOverview) -> some View {
