@@ -55,8 +55,6 @@ struct PackageTableView: NSViewRepresentable {
         table.backgroundColor = MonogroveColors.surface2
         table.focusRingType = .exterior
         table.floatsGroupRows = true
-        table.target = context.coordinator
-        table.action = #selector(Coordinator.clicked)
         table.setAccessibilityLabel("Packages")
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Package"))
@@ -163,12 +161,6 @@ struct PackageTableView: NSViewRepresentable {
             parent.rows[row].name == nil
         }
 
-        @objc func clicked() {
-            guard let table, parent.rows.indices.contains(table.clickedRow),
-                  case .heading(let title, _, _, .some) = parent.rows[table.clickedRow] else { return }
-            toggle(title)
-        }
-
         private func toggle(_ title: String) {
             // Otherwise closing a long group leaves the list somewhere further down.
             if let table, let row = parent.rows.firstIndex(where: { if case .heading(title, _, _, _) = $0 { true } else { false } }) {
@@ -272,6 +264,10 @@ private final class PackageHeadingCell: NSTableCellView {
         setAccessibilityRole(isOpen == nil ? .staticText : .button)
         setAccessibilityLabel("\(title), \(TextFormat.count(count, "package"))")
         setAccessibilityValue(isOpen.map { $0 ? "Expanded" : "Collapsed" })
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        toggle?()
     }
 
     override func accessibilityPerformPress() -> Bool {
