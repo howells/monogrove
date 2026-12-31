@@ -15,6 +15,10 @@ final class ProjectsState {
     var ticked: Set<String> = []
     /// The groups closed in the list.
     private(set) var collapsed: Set<ProjectGroup> = []
+    /// The groups projects were in before the latest scan, by folder. They stay there for
+    /// a moment, so you see what changed in a row before it moves.
+    private(set) var held: [String: ProjectGroup] = [:]
+    @ObservationIgnored private var letGo: Task<Void, Never>?
     /// The row at the top of the list, so the tab keeps its place.
     var scrolledTo: String?
 
@@ -24,6 +28,16 @@ final class ProjectsState {
         } else {
             sort = column
             descending = true
+        }
+    }
+
+    func hold(_ snapshot: Snapshot) {
+        let starred = Set(snapshot.starredPackages)
+        held = Dictionary(uniqueKeysWithValues: snapshot.repositories.map { ($0.path, ProjectRow($0, starredPackages: starred).group) })
+        letGo?.cancel()
+        letGo = Task {
+            try? await Task.sleep(for: .seconds(0.4))
+            if !Task.isCancelled { held = [:] }
         }
     }
 

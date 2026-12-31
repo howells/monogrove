@@ -141,6 +141,8 @@ enum MonogroveAppKitTypography {
 
 enum MonogroveMotion {
     static let hoverDuration = 0.10
+    /// A project's row can cross the whole window on its way to another group.
+    static let regroupDuration = 0.5
 }
 
 private struct MonogroveHoverSurface: ViewModifier {

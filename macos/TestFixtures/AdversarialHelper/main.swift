@@ -101,6 +101,9 @@ func progressBurstResponse(for request: [String: Any]) -> Data {
     return data
 }
 
+/// A test that changes files gives a folder of its own.
+let uiRoot = ProcessInfo.processInfo.environment["UI_ROOT"] ?? "/tmp/ui-workflow"
+
 func uiTarget(project: String, success: Bool? = nil) -> [String: Any] {
     var target: [String: Any] = [
         "package": "react",
@@ -151,7 +154,7 @@ func uiSnapshot() -> [String: Any] {
         ]
     }
     return [
-        "rootDir": "/tmp/ui-workflow",
+        "rootDir": uiRoot,
         "stats": [
             "totalProjects": 2,
             "totalDependencies": 2,
@@ -196,7 +199,7 @@ func uiWorkflowResponse(for request: [String: Any]) -> Data {
     case "bootstrap":
         result = [
             "protocolVersion": 1,
-            "rootDir": "/tmp/ui-workflow",
+            "rootDir": uiRoot,
             "needsSetup": false,
             "suggestedRoots": [],
             "helperVersion": "ui-workflow",
@@ -254,7 +257,7 @@ func uiWorkflowResponse(for request: [String: Any]) -> Data {
     case "installCLI":
         result = ["destination": "/opt/homebrew/bin/monogrove"]
     case "setRoot":
-        result = ["rootDir": "/tmp/ui-workflow"]
+        result = ["rootDir": uiRoot]
     case "cancel":
         result = ["cancelled": true]
     default:

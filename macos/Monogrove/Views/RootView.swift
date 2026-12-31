@@ -55,15 +55,14 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         switch coordinator.workspace.phase {
-        // A rescan leaves what is there to read.
-        case .loading where coordinator.workspace.snapshot != nil:
+        // A rescan leaves what is there to read. One case, so that the lists are still the
+        // same ones when it finishes and can move their rows.
+        case .ready, .loading where coordinator.workspace.snapshot != nil:
             WorkspaceView(coordinator: coordinator)
         case .launching, .loading:
             LoadingView(progress: coordinator.workspace.loadProgress)
         case .onboarding:
             OnboardingView(coordinator: coordinator)
-        case .ready:
-            WorkspaceView(coordinator: coordinator)
         case .failed(let message):
             EmptyNotice(title: "Monogrove couldn’t load", detail: message) {
                 Button("Try again") { Task { await coordinator.launch() } }

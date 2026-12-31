@@ -180,7 +180,8 @@ struct ProjectOverview {
     let packages: [String]
     private let versions: [String: [String: String]]
 
-    init(snapshot: Snapshot, scope: ProjectScope, query: String = "", sort: ProjectSort = .lastCommit, descending: Bool = true) {
+    /// `holding` keeps projects, by folder, in a group they no longer belong to.
+    init(snapshot: Snapshot, scope: ProjectScope, query: String = "", sort: ProjectSort = .lastCommit, descending: Bool = true, holding: [String: ProjectGroup] = [:]) {
         let starred = Set(snapshot.starredPackages)
         let rows = snapshot.repositories.map { ProjectRow($0, starredPackages: starred) }
         let inScope = scope == .all ? rows : rows.filter { $0.repository.mark == .starred }
@@ -210,7 +211,7 @@ struct ProjectOverview {
             row.repository.name.localizedStandardContains(query)
                 || row.repository.projects.contains { $0.localizedStandardContains(query) }
         }
-        let grouped = Dictionary(grouping: matching, by: \.group)
+        let grouped = Dictionary(grouping: matching) { holding[$0.id] ?? $0.group }
         sections = ProjectGroup.allCases.compactMap { group in
             guard let rows = grouped[group] else { return nil }
             return Section(group: group, rows: Self.sorted(rows, by: sort, descending: descending))

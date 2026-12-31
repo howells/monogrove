@@ -22,6 +22,13 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(self.overview(.all).hiddenCritical, 0)
     }
 
+    func testAHeldProjectStaysInItsOldGroupWithItsNewContents() throws {
+        let fixed = try XCTUnwrap(overview().sections.first { $0.group == .upToDate }?.rows.first)
+        let held = ProjectOverview(snapshot: PreviewFixtures.workspace(starred: true), scope: .starred, holding: [fixed.id: .critical])
+        let row = try XCTUnwrap(held.sections.first { $0.group == .critical }?.rows.first { $0.id == fixed.id })
+        XCTAssertEqual(row, fixed)
+    }
+
     func testAnIgnoredOrUncheckedProjectIsNeverCalledUpToDate() {
         func repository(_ mark: ProjectMark?, unknown: Int? = nil, gaps: [String]? = nil) -> Repository {
             Repository(name: "a", path: "/a", mark: mark, inGit: false, projects: ["a"], updates: [], latestUnknown: unknown, securityGaps: gaps)

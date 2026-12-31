@@ -37,6 +37,10 @@ final class AppCoordinator {
     @ObservationIgnored private let progressEvents = ProgressEventCoalescer()
     @ObservationIgnored private var activeLoadRequestID: UUID?
     @ObservationIgnored private var loadGeneration: UInt64 = 0
+    @ObservationIgnored private var watchedRoot: String?
+    @ObservationIgnored private var watching: Task<Void, Never>?
+    /// Whether anyone can see the window. A list nobody can see can wait.
+    @ObservationIgnored var isInView: @MainActor () -> Bool = { NSApp.windows.contains { $0.occlusionState.contains(.visible) } }
     @ObservationIgnored private var announcementEpoch = 0
     @ObservationIgnored private var announcedKeys: Set<String> = []
 
@@ -314,6 +318,7 @@ final class AppCoordinator {
             let left: DeferReleaseResponse = try await client.request(.deferRelease, params: DeferReleaseParams(
                 package: release.package, version: release.version, projects: release.projects ?? [], deferred: isSkipped
             ))
+            discardRefresh()
             resetUpdate()
             workspace.snapshot?.repositories = left.repositories
             announceOnce(key: "skip-\(release.id)-\(isSkipped)", message: "\(isSkipped ? "Skipped" : "No longer skipping") \(release.package) \(release.version).")
@@ -353,13 +358,9 @@ final class AppCoordinator {
                   activeLoadRequestID == requestID else {
                 return
             }
-            workspace.snapshot = snapshot
-            prompt.invalidate()
+            show(snapshot)
             workspace.phase = .ready
-            workspace.statusMessage = nil
-            workspace.scannedAt = .now
-            if openRepository == nil { projects.close() }
-            openFirstPackageIfNeeded()
+            watch(snapshot.rootDir)
             announceOnce(
                 key: "load-complete",
                 message: "Scan complete. \(snapshot.stats.totalProjects) projects and \(snapshot.stats.uniqueDependencies) packages."
@@ -381,6 +382,67 @@ final class AppCoordinator {
             activeLoadRequestID = nil
         }
         await progressEvents.finishLoad(requestID: requestID)
+    }
+
+    private func show(_ snapshot: Snapshot) {
+        if let before = workspace.snapshot { projects.hold(before) }
+        workspace.snapshot = snapshot
+        prompt.invalidate()
+        workspace.statusMessage = nil
+        workspace.scannedAt = .now
+        if openRepository == nil { projects.close() }
+        openFirstPackageIfNeeded()
+    }
+
+    // MARK: Following changes
+
+    /// Keeps the list up to date while an agent, or anyone else, updates the projects.
+    private func watch(_ root: String) {
+        guard watchedRoot != root else { return }
+        watching?.cancel()
+        watchedRoot = root
+        watching = Task { [weak self] in
+            for await _ in ProjectsWatcher.changes(in: root) {
+                let started = ContinuousClock.now
+                while await self?.refresh() == false {
+                    try? await Task.sleep(for: .seconds(1))
+                    if Task.isCancelled { return }
+                }
+                // Reading a big folder is work, so rest for longer than it took.
+                try? await Task.sleep(for: started.duration(to: .now) * 4)
+            }
+            guard !Task.isCancelled, let self else { return }
+            workspace.statusMessage = "Monogrove can’t see changes in this folder. Rescan to update the list."
+        }
+    }
+
+    /// Reads the projects again without interrupting anything. What is open stays open.
+    /// Reports false when now isn't the time.
+    private func refresh() async -> Bool {
+        // A scan throws away the plan being reviewed or run.
+        let isUpdating = update.plan != nil || update.isPlanning || update.isExecuting
+        guard let client, workspace.phase == .ready, !isUpdating, isInView() else { return false }
+        let requestID = UUID()
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        activeLoadRequestID = requestID
+        defer { if activeLoadRequestID == requestID { activeLoadRequestID = nil } }
+        do {
+            let snapshot = try await client.load(requestID: requestID)
+            guard generation == loadGeneration else { return false }
+            show(snapshot)
+        } catch is CancellationError {
+            // A newer scan took over.
+        } catch {
+            guard generation == loadGeneration else { return false }
+            workspace.statusMessage = "Couldn’t read the latest changes. Rescan to see them."
+        }
+        return true
+    }
+
+    /// Something was saved that a refresh already under way won't have.
+    private func discardRefresh() {
+        if workspace.phase == .ready { loadGeneration &+= 1 }
     }
 
     // MARK: Updating a package
@@ -624,6 +686,8 @@ final class AppCoordinator {
             workspace.snapshot = snapshot
         }
         guard let client else { return }
+        discardRefresh()
+        defer { discardRefresh() }
         do {
             let _: EmptyParams = try await client.request(method, params: params)
         } catch {

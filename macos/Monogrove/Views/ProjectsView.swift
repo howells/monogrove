@@ -82,6 +82,7 @@ private struct ProjectColumns {
 
 private struct ProjectTable: View {
     @Environment(MonogroveTheme.self) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let coordinator: AppCoordinator
     let snapshot: Snapshot
@@ -92,7 +93,8 @@ private struct ProjectTable: View {
     var body: some View {
         let scope = coordinator.projectScope
         let overview = ProjectOverview(
-            snapshot: snapshot, scope: scope, query: state.search, sort: state.sort, descending: state.descending
+            snapshot: snapshot, scope: scope, query: state.search, sort: state.sort, descending: state.descending,
+            holding: state.held
         )
         GeometryReader { geometry in
             let columns = ProjectColumns(width: geometry.size.width, isCompact: isCompact, hasStars: scope == .all, packages: overview.packages)
@@ -131,11 +133,15 @@ private struct ProjectTable: View {
                         )
                         .padding(.leading, MonogroveMetrics.Layout.edge)
                         .modifier(GroupBar())
+                        .geometryGroup()
+                        .zIndex(2)
                     }
                 }
             }
             .scrollTargetLayout()
             .padding(.bottom, MonogroveMetrics.Layout.edge)
+            // Only after a scan. Sorting and filtering are immediate.
+            .animation(reduceMotion ? nil : .smooth(duration: MonogroveMotion.regroupDuration), value: state.held.isEmpty)
         }
         .scrollPosition(id: Bindable(state).scrolledTo, anchor: .top)
     }
@@ -158,6 +164,11 @@ private struct ProjectTable: View {
                     Task { await coordinator.mark(row.repository, as: row.repository.mark == .starred ? nil : .starred) }
                 }
             )
+            // Solid, and moved in one piece, to pass over other rows and under the headings.
+            .transaction { $0.animation = nil }
+            .background(theme.surface)
+            .geometryGroup()
+            .zIndex(1)
         }
         if showsNotice(after: section, overview) {
             hiddenNotice(overview.hiddenCritical)
