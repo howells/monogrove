@@ -28,7 +28,8 @@ enum MonogroveMetrics {
         /// A leading icon and its gap put row text on a second shared edge.
         static let iconColumn: CGFloat = 14
         static let iconGap: CGFloat = 8
-        /// Lucide's chevron is drawn this far inside its box.
+        /// Lucide's chevron is drawn this far inside its box. Taking it off the
+        /// trailing edge centres the chevron on the last digit of the counts below.
         static let chevronInset: CGFloat = 3.5
         /// One row of a header, excluding the divider beneath it.
         static let bandHeight: CGFloat = 39

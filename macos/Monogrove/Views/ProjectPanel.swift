@@ -208,9 +208,10 @@ struct ProjectPanel: View {
                     Text("\(updates.count)")
                         .font(MonogroveTypography.compactVersion)
                         .foregroundStyle(theme.secondaryInk)
-                    MonogroveIcon(name: "LucideChevronRight", size: 12)
+                    MonogroveIcon(name: "LucideChevronRight", size: 14)
                         .foregroundStyle(theme.mutedSoft)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .padding(.trailing, -MonogroveMetrics.Layout.chevronInset)
                 }
                 .contentShape(Rectangle())
             }

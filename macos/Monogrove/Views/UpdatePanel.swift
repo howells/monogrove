@@ -409,6 +409,7 @@ private struct ResultRow: View {
                 MonogroveIcon(name: "LucideChevronRight", size: 14)
                     .foregroundStyle(theme.mutedSoft)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .padding(.trailing, -MonogroveMetrics.Layout.chevronInset)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
             }
         }
