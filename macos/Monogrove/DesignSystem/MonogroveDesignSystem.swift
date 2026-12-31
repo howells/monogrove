@@ -43,6 +43,7 @@ enum MonogroveMetrics {
 
     enum Sidebar {
         static let packageRowHeight: CGFloat = 30
+        /// The bar that heads a group and stays in view above its rows.
         static let headingHeight: CGFloat = 32
         /// Leaves a point clear above and below, so neighbouring rows never touch.
         static let highlightHeight: CGFloat = 28
@@ -82,7 +83,8 @@ enum MonogroveMetrics {
     }
 
     enum Prompt {
-        static let packagesWidth: CGFloat = 264
+        /// The same as the Packages tab's list.
+        static let packagesWidth = Workspace.sidebarWidth
         static let projectsWidth: CGFloat = 224
         static let countWidth: CGFloat = 24
         /// The canvas around the page, and the page's own margin.

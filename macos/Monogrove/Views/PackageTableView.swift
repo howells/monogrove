@@ -5,7 +5,8 @@ import SwiftUI
 /// and gives the arrow keys for free.
 struct PackageTableView: NSViewRepresentable {
     enum Row: Equatable {
-        case heading(title: String, tone: Severity?, count: Int)
+        /// `isOpen` is nil when the group can't be closed.
+        case heading(title: String, tone: Severity?, count: Int, isOpen: Bool?)
         case package(PackageRow)
 
         var name: String? {
@@ -16,13 +17,25 @@ struct PackageTableView: NSViewRepresentable {
     let rows: [Row]
     let selected: String?
     let select: (String) -> Void
+    /// Opens or closes a group.
+    let toggle: (String) -> Void
+    private let collapsed: Set<String>?
 
-    init(sections: [PackageOverview.Section], selected: String?, select: @escaping (String) -> Void) {
-        rows = sections.flatMap { section in
-            (section.title.map { [Row.heading(title: $0, tone: section.tone, count: section.rows.count)] } ?? []) + section.rows.map(Row.package)
+    /// A search passes nil for `collapsed`, which opens every group.
+    init(
+        sections: [PackageOverview.Section], collapsed: Set<String>?, selected: String?,
+        select: @escaping (String) -> Void, toggle: @escaping (String) -> Void
+    ) {
+        rows = sections.flatMap { section -> [Row] in
+            let packages = section.rows.map(Row.package)
+            guard let title = section.title else { return packages }
+            let isOpen = collapsed.map { !$0.contains(title) }
+            return [.heading(title: title, tone: section.tone, count: packages.count, isOpen: isOpen)] + (isOpen == false ? [] : packages)
         }
+        self.collapsed = collapsed
         self.selected = selected
         self.select = select
+        self.toggle = toggle
     }
 
     func makeCoordinator() -> Coordinator {
@@ -41,6 +54,9 @@ struct PackageTableView: NSViewRepresentable {
         table.usesAlternatingRowBackgroundColors = false
         table.backgroundColor = MonogroveColors.surface2
         table.focusRingType = .exterior
+        table.floatsGroupRows = true
+        table.target = context.coordinator
+        table.action = #selector(Coordinator.clicked)
         table.setAccessibilityLabel("Packages")
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Package"))
@@ -56,12 +72,6 @@ struct PackageTableView: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.backgroundColor = MonogroveColors.surface2
         scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets = NSEdgeInsets(
-            top: MonogroveMetrics.Layout.listInset,
-            left: 0,
-            bottom: MonogroveMetrics.Layout.listInset,
-            right: 0
-        )
         context.coordinator.table = table
         return scroll
     }
@@ -74,14 +84,25 @@ struct PackageTableView: NSViewRepresentable {
         guard isNew || coordinator.shownSelection != selected else { return }
         coordinator.isUpdating = true
         defer { coordinator.isUpdating = false }
-        if isNew { table.reloadData() }
+        if isNew {
+            // A heading sits against the top; a plain list has a little space.
+            let isGrouped = rows.first.map { $0.name == nil } ?? false
+            scroll.contentInsets = NSEdgeInsets(
+                top: isGrouped ? 0 : MonogroveMetrics.Layout.listInset, left: 0, bottom: MonogroveMetrics.Layout.listInset, right: 0
+            )
+            table.reloadData()
+        }
+        // Opening or closing a group leaves the list where it is.
+        let staysPut = coordinator.shownSelection == selected && coordinator.shownCollapsed != collapsed
         coordinator.shownRows = rows
         coordinator.shownSelection = selected
+        coordinator.shownCollapsed = collapsed
         guard let row = rows.firstIndex(where: { $0.name == selected }), selected != nil else {
             table.deselectAll(nil)
             return
         }
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        guard !staysPut else { return }
         // A group's first package keeps its heading in view above it.
         let first = row > 0 && rows[row - 1].name == nil ? row - 1 : row
         scroll.reveal(first...row)
@@ -93,6 +114,7 @@ struct PackageTableView: NSViewRepresentable {
         weak var table: NSTableView?
         var shownRows: [Row] = []
         var shownSelection: String?
+        var shownCollapsed: Set<String>?
         /// The table reports every selection, including the ones made from here.
         var isUpdating = false
 
@@ -110,9 +132,9 @@ struct PackageTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             switch parent.rows[row] {
-            case .heading(let title, let tone, let count):
+            case .heading(let title, let tone, let count, let isOpen):
                 let cell = reuse(PackageHeadingCell.self, in: tableView)
-                cell.configure(title: title, tone: tone, count: count)
+                cell.configure(title: title, tone: tone, count: count, isOpen: isOpen) { [weak self] in self?.toggle(title) }
                 return cell
             case .package(let package):
                 let cell = reuse(PackageTableCell.self, in: tableView)
@@ -130,7 +152,30 @@ struct PackageTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            PackageTableRowView()
+            guard parent.rows[row].name == nil else { return PackageTableRowView() }
+            let view = PackageHeadingRowView()
+            // The divider or the heading above already has a line there.
+            view.hasTopLine = row > 0 && parent.rows[row - 1].name != nil
+            return view
+        }
+
+        func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+            parent.rows[row].name == nil
+        }
+
+        @objc func clicked() {
+            guard let table, parent.rows.indices.contains(table.clickedRow),
+                  case .heading(let title, _, _, .some) = parent.rows[table.clickedRow] else { return }
+            toggle(title)
+        }
+
+        private func toggle(_ title: String) {
+            // Otherwise closing a long group leaves the list somewhere further down.
+            if let table, let row = parent.rows.firstIndex(where: { if case .heading(title, _, _, _) = $0 { true } else { false } }) {
+                let top = table.rect(ofRow: row).minY
+                if top < table.visibleRect.minY { table.scroll(NSPoint(x: 0, y: top)) }
+            }
+            parent.toggle(title)
         }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -175,24 +220,38 @@ final class PackageScrollView: NSScrollView {
 @MainActor
 private final class PackageHeadingCell: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
     private let glyph = SeverityGlyphView()
+    private let chevron = NSImageView()
     private let stack = NSStackView()
+    private var toggle: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         label.font = MonogroveAppKitTypography.heading
         label.textColor = MonogroveColors.ink
+        countLabel.font = MonogroveAppKitTypography.packageCount
+        countLabel.textColor = MonogroveColors.muted
         glyph.level = .alert
-        stack.setViews([glyph, label], in: .leading)
+        chevron.contentTintColor = MonogroveColors.muted
+        chevron.imageScaling = .scaleProportionallyUpOrDown
+        stack.setViews([glyph, label, countLabel], in: .leading)
         stack.spacing = MonogroveMetrics.Layout.iconGap
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        for view in [stack, chevron] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
             glyph.widthAnchor.constraint(equalToConstant: MonogroveMetrics.Layout.iconColumn),
             glyph.heightAnchor.constraint(equalToConstant: MonogroveMetrics.Layout.iconColumn),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MonogroveMetrics.Layout.edge),
-            // Nearer the packages below it than the ones above.
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 4)
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: MonogroveMetrics.Layout.iconColumn),
+            chevron.heightAnchor.constraint(equalToConstant: MonogroveMetrics.Layout.iconColumn),
+            chevron.trailingAnchor.constraint(
+                equalTo: trailingAnchor, constant: MonogroveMetrics.Layout.chevronInset - MonogroveMetrics.Layout.edge
+            ),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
 
@@ -200,13 +259,43 @@ private final class PackageHeadingCell: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(title: String, tone: Severity?, count: Int) {
+    func configure(title: String, tone: Severity?, count: Int, isOpen: Bool?, toggle: @escaping () -> Void) {
         label.stringValue = title
+        countLabel.stringValue = "\(count)"
         glyph.isHidden = tone == nil
         glyph.tone = tone
+        chevron.isHidden = isOpen == nil
+        chevron.image = NSImage(named: isOpen == false ? "LucideChevronRight" : "LucideChevronDown")
+        chevron.image?.isTemplate = true
+        self.toggle = isOpen == nil ? nil : toggle
         setAccessibilityElement(true)
+        setAccessibilityRole(isOpen == nil ? .staticText : .button)
         setAccessibilityLabel("\(title), \(TextFormat.count(count, "package"))")
+        setAccessibilityValue(isOpen.map { $0 ? "Expanded" : "Collapsed" })
     }
+
+    override func accessibilityPerformPress() -> Bool {
+        toggle?()
+        return toggle != nil
+    }
+}
+
+/// The bar behind a group's title, the same as the Prompt tab's.
+@MainActor
+private final class PackageHeadingRowView: NSTableRowView {
+    var hasTopLine = false
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        MonogroveColors.hover.setFill()
+        bounds.fill()
+        MonogroveColors.lineStrong.setFill()
+        NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
+        if hasTopLine, !isFloating {
+            NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+        }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {}
 }
 
 @MainActor

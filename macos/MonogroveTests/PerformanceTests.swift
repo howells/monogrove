@@ -82,7 +82,7 @@ final class PerformanceTests: XCTestCase {
         let hostingView = NSHostingView(
             rootView: PackageTableView(
                 sections: PackageOverview(snapshot: snapshot, scope: .all).sections,
-                selected: "package-00000", select: { _ in }
+                collapsed: [], selected: "package-00000", select: { _ in }, toggle: { _ in }
             )
         )
         hostingView.frame = NSRect(x: 0, y: 0, width: 280, height: 700)

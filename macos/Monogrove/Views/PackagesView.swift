@@ -65,7 +65,10 @@ private struct PackageSidebar: View {
             if sections.isEmpty {
                 empty
             } else {
-                PackageTableView(sections: sections, selected: state.selected, select: coordinator.selectPackage)
+                PackageTableView(
+                    sections: sections, collapsed: isSearching ? nil : state.collapsed, selected: state.selected, select: coordinator.selectPackage,
+                    toggle: { state.collapsed.formSymmetricDifference([$0]) }
+                )
             }
             Divider()
             footer(counts)

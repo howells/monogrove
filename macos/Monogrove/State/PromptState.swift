@@ -26,6 +26,8 @@ final class PromptState {
     var packageFilter = PromptFilter.all
     var packageSearch = ""
     var projectSearch = ""
+    /// The titles of the package groups that are closed.
+    var collapsed: Set<String> = []
 
     /// Kept between launches, because they are how this person works.
     private(set) var instructions: [String: Bool]
@@ -95,6 +97,16 @@ final class PromptState {
     }
 
     func toggle(package: String) { packages.formSymmetricDifference([package]) }
+    /// Ticks a whole group, or clears one that is already ticked.
+    func toggle(group: [String]) {
+        if packages.isSuperset(of: group) { packages.subtract(group) } else { packages.formUnion(group) }
+    }
+
+    /// Whether a group shows its packages. A search opens every group.
+    func isOpen(_ group: String) -> Bool { isSearchingPackages || !collapsed.contains(group) }
+
+    var isSearchingPackages: Bool { !packageSearch.trimmingCharacters(in: .whitespaces).isEmpty }
+
     func toggle(project folder: String) { exceptProjects.formSymmetricDifference([folder]) }
 
     /// Adds a standard instruction, or takes one out.

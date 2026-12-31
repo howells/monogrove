@@ -8,6 +8,8 @@ final class PackagesState {
     private(set) var selected: String?
     var filter = PackageFilter.behind
     var search = ""
+    /// The titles of the groups that are closed.
+    var collapsed: Set<String> = []
     /// Nil follows the package: the fix if it needs one, otherwise the latest.
     var chosenStrategy: UpdateStrategy?
     /// Every project that is behind starts ticked.

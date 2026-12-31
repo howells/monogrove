@@ -35,16 +35,11 @@ struct PromptPane: View {
 
     private func header(isNarrow: Bool) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(isNarrow ? "Prompt" : "Prompt for your agent")
-                    .font(MonogroveTypography.detailTitle)
-                    .foregroundStyle(theme.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Changes as you tick")
-                    .font(MonogroveTypography.compactVersion)
-                    .foregroundStyle(theme.muted)
-            }
-            .lineLimit(1)
+            Text(isNarrow ? "Prompt" : "Prompt for your agent")
+                .font(MonogroveTypography.detailTitle)
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             MonogroveTabs(
                 accessibilityLabel: "Task",

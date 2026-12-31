@@ -124,7 +124,8 @@ final class AppCoordinator {
                     projects: Set([project?.path].compactMap { $0 }), from: ReturnPoint(pane: .projects, title: "market-stalls")
                 )
             case "prompt-several":
-                openPrompt(.update, strategy: .suggested, packages: ["@acme/schema", "next", "jsonwebtoken"])
+                openPrompt(.update, strategy: .suggested, packages: ["@acme/schema", "next", "jsonwebtoken", "form-data", "minimist"])
+                prompt.collapsed = ["High"]
             default:
                 choosePane(.prompt)
             }
@@ -150,7 +151,10 @@ final class AppCoordinator {
         case "package-starred", "plan", "blocked", "planning", "progress", "result", "failed", "error":
             choosePane(.packages)
             selectPackage("typescript")
-            guard fixture != "package-starred" else { break }
+            guard fixture != "package-starred" else {
+                packages.collapsed = ["High"]
+                break
+            }
             packages.unticked = PreviewFixtures.unplannedProjects
             prepareUpdate(fixture)
         default:
@@ -658,6 +662,10 @@ final class AppCoordinator {
         guard packages.selected != name else { return }
         packages.select(name)
         resetUpdate()
+        // Opened from somewhere else, it can be in a closed group.
+        if !packages.collapsed.isEmpty, let group = packageOverview?.sections.first(where: { $0.rows.contains { $0.name == name } })?.title {
+            packages.collapsed.remove(group)
+        }
     }
 
     func showPackages(_ filter: PackageFilter) {

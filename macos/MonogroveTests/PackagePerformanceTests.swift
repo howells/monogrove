@@ -52,15 +52,23 @@ final class PackagePerformanceTests: XCTestCase {
         XCTAssertLessThan(opensWide.sorted()[4], 1.5 * opensFull.sorted()[4])
     }
 
-    func testClickingAPackageOpensItAndAHeadingDoesNothing() {
+    func testClickingAPackageOpensItAndAHeadingClosesItsGroup() {
         // Under the header: Critical's heading, then its packages by name.
-        let first = 52 + MonogroveMetrics.Layout.listInset + MonogroveMetrics.Sidebar.headingHeight + 15
+        let first = 52 + MonogroveMetrics.Sidebar.headingHeight + 15
         click(x: 100, fromTop: first + MonogroveMetrics.Sidebar.packageRowHeight)
         settle()
         XCTAssertEqual(coordinator.packages.selected, "package-000")
         click(x: 100, fromTop: first - 30)
         settle()
         XCTAssertEqual(coordinator.packages.selected, "package-000")
+        XCTAssertEqual(coordinator.packages.collapsed, ["Critical"])
+        // High's heading has moved up under Critical's.
+        click(x: 100, fromTop: first + 30)
+        settle()
+        XCTAssertEqual(coordinator.packages.selected, "package-001")
+        click(x: 100, fromTop: first - 30)
+        settle()
+        XCTAssertEqual(coordinator.packages.collapsed, [])
         click(x: 100, fromTop: first)
         settle()
         XCTAssertEqual(coordinator.packages.selected, "cross-spawn")

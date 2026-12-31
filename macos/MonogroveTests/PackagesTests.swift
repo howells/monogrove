@@ -179,6 +179,13 @@ final class PackagesTests: XCTestCase {
         XCTAssertEqual(coordinator.packages.selected, "typescript")
     }
 
+    func testOpeningAPackageOpensItsGroup() {
+        let coordinator = open("typescript")
+        coordinator.packages.collapsed = ["Critical", "High"]
+        coordinator.openPackage("minimist", from: ReturnPoint(pane: .projects, title: "Projects"))
+        XCTAssertEqual(coordinator.packages.collapsed, ["High"])
+    }
+
     private static func table(in view: NSView) -> NSTableView? {
         view as? NSTableView ?? view.subviews.lazy.compactMap(table).first
     }

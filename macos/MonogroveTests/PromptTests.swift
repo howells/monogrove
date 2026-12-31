@@ -68,6 +68,25 @@ final class PromptTests: XCTestCase {
         XCTAssertEqual(prompt.groups(starred: starred).map(\.title), ["Critical", "High", "Moderate"])
     }
 
+    func testTickingAGroupTicksWhatIsLeftThenClearsIt() {
+        let prompt = PromptState(defaults: defaults)
+        prompt.packages = ["react", "zod"]
+        prompt.toggle(group: ["react", "next"])
+        XCTAssertEqual(prompt.packages, ["react", "next", "zod"])
+        prompt.toggle(group: ["react", "next"])
+        XCTAssertEqual(prompt.packages, ["zod"])
+    }
+
+    func testASearchOpensClosedGroups() {
+        let prompt = PromptState(defaults: defaults)
+        prompt.collapsed = ["High"]
+        XCTAssertFalse(prompt.isOpen("High"))
+        prompt.packageSearch = "re"
+        XCTAssertTrue(prompt.isOpen("High"))
+        prompt.packageSearch = ""
+        XCTAssertFalse(prompt.isOpen("High"))
+    }
+
     func testThePromptKeepsToTheProjectsOnShow() {
         let coordinator = AppCoordinator(client: nil, guidanceDefaults: defaults)
         coordinator.workspace.snapshot = PreviewFixtures.workspace()
